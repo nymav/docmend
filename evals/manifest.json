@@ -10,6 +10,10 @@
     "challenge": {
       "count": 24,
       "sha256": "76ad6eca41f6b55c3fc327e6137204624be2dc2750a50fae65a3ec96e27f8eab"
+    },
+    "facts": {
+      "count": 15,
+      "sha256": "5201030b33b5b5ffd1639f5aba3b85d65b78723eb327bb79a049fc7da33d1a1b"
     }
   },
   "policy": "Develop against development only. Challenge is reserved from tuning; same author and related task grammar mean it is not an independent real-world test set."

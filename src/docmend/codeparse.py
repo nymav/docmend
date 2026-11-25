@@ -84,9 +84,19 @@ def parse_python(path: str, text: str) -> list[CodeUnit]:
                     units.append(CodeUnit(f"{path}::{target.id}", path, target.id, "config", node.lineno, node.end_lineno or node.lineno, "".join(lines[node.lineno-1:node.end_lineno]), contract, digest(contract), {"value": value}))
     for node in tree.body:
         visit(node)
-    # argparse: parser.add_argument("--flag", ..., default=<literal>) anywhere.
+    # Environment variables read with a literal fallback:
+    # os.environ.get("NAME", <literal>) / os.getenv("NAME", <literal>).
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument":
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "getenv") \
+                and len(node.args) == 2 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str) \
+                and re.fullmatch(r"[A-Z][A-Z0-9_]*", node.args[0].value) and isinstance(node.args[1], (ast.Constant, ast.UnaryOp)) \
+                and ast.unparse(node.func.value) in ("os.environ", "environ", "os") and (node.func.attr == "get") == (ast.unparse(node.func.value) != "os"):
+            name, value = node.args[0].value, _literal(node.args[1])
+            units.append(CodeUnit(f"{path}::env:{name}", path, name, "config", node.lineno, node.end_lineno or node.lineno, "".join(lines[node.lineno-1:node.end_lineno]), json.dumps({"value": value}), digest(json.dumps({"value": value})), {"value": value, "env": True}))
+    # CLI options: parser.add_argument("--flag", ..., default=<literal>) and
+    # click/typer-style @click.option("--flag", default=<literal>) anywhere.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("add_argument", "option"):
             flags = [a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("--")]
             default = next((k.value for k in node.keywords if k.arg == "default"), None)
             if flags and default is not None and isinstance(default, (ast.Constant, ast.UnaryOp)):

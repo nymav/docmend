@@ -4,7 +4,7 @@ from pathlib import Path
 from docmend.evaluation import load_cases,assert_disjoint,evaluate,report_markdown,release_gates
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--split',choices=['development','challenge','source-backed'],required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--repeats',type=int,default=3);args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--split',choices=['development','challenge','source-backed','facts'],required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--repeats',type=int,default=3);args=p.parse_args()
     root=Path(__file__).resolve().parents[1];data=root/'evals'/(args.split+'.jsonl');manifest=json.loads((root/'evals/manifest.json').read_text())
     if args.split in manifest['splits']:
         assert hashlib.sha256(data.read_bytes()).hexdigest()==manifest['splits'][args.split]['sha256'],'Frozen data changed'

@@ -43,6 +43,31 @@ def docstring_sections(files: dict[str, str], units: dict) -> dict:
     return sections
 
 
+def _drop_option_echoes(changes):
+    """Drop a function change that only repeats a changed CLI option default.
+
+    Changing @click.option("--port", default=8000) changes both the --port
+    option unit and the decorated function's decorator text. When nothing
+    else in the function's contract moved and each changed decorator is an
+    option whose own default change is reported, the function change is the
+    same fact twice and would push a fixable section into review.
+    """
+    import re
+    flags = {(c.unit.path, c.unit.name) for c in changes if c.kind == "contract" and c.unit.kind == "config" and c.unit.facts.get("cli_flag")}
+    kept = []
+    for c in changes:
+        old, new = c.before, c.after
+        if c.kind == "contract" and old and new and old.kind == new.kind == "function" \
+                and old.facts.get("signature") == new.facts.get("signature") and old.semantic == new.semantic:
+            before, after = old.facts.get("decorators", []), new.facts.get("decorators", [])
+            moved = [d for d in set(before) ^ set(after)]
+            if len(before) == len(after) and moved and all(
+                    (m := re.match(r"^[\w.]*option\(\s*['\"](--[\w-]+)['\"]", d)) and (old.path, m[1]) in flags for d in moved):
+                continue
+        kept.append(c)
+    return kept
+
+
 def about_unit(section, unit) -> bool:
     """Is this section about the unit, rather than mentioning it in passing?
 
@@ -103,6 +128,7 @@ def analyze_files(before: dict[str, str], after: dict[str, str], *, base: str = 
     new_index = build_index(new_units, new_docs, embedder=embedder if semantic else None, threshold=cfg.similarity_threshold, scopes=cfg.scopes)
     budget.remaining()
     changes = classify(old_units, new_units)
+    changes = _drop_option_echoes(changes)
     report = Report(base, head, new_index["fingerprint"], [{"kind": c.kind, "unit": c.unit.id, "path": c.unit.path, "line": c.unit.line, "before": asdict(c.before) if c.before else None, "after": asdict(c.after) if c.after else None} for c in changes])
     ambiguous_units = {u.id for u in [*old_units.values(), *new_units.values()] if u.kind == "ambiguous"}
     for unit_id in sorted(ambiguous_units):

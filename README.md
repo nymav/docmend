@@ -141,6 +141,9 @@ Each case also pins its expected outcome (fixed / review / quiet), so any behavi
 | development | 12 / 16 | 4 | 12 / 12 | 0 |
 | challenge | 9 / 14 | 5 | 10 / 10 | 0 |
 | source-backed | 3 / 6 | 3 | 6 / 6 | 0 |
+| facts | 7 / 9 | 2 | 6 / 6 | 0 |
+
+The `facts` split covers option tables, captured `--help` text (click and argparse) and environment-variable defaults. Before these sources were added DocMend fixed 0 / 9 of its stale docs; the 2 left for review are a table that never names its function and a doc stating neither the old nor the new value. Its cases were written alongside the feature, so treat it as a regression check, not an independent test.
 
 **3. Real history** (`scripts/mine_history.py`). 300 first-parent commits each of click, requests, httpx and typer were replayed as pull requests with each repository's own config. A flagged section counts as *confirmed* if a human rewrote it within the next 30 commits; the *baseline* is the same rate for sections DocMend did not flag. These labels are inferred from history (silver), not human-verified.
 

@@ -1,6 +1,6 @@
 # Evaluation protocol v1
 
-This directory contains **28 development cases, 24 challenge cases and 12 source-backed controlled mutations**. These are deliberately small, inspectable inputs for the offline detector. They are not natural production bugs or independently human-reviewed labels.
+This directory contains **28 development cases, 24 challenge cases, 12 source-backed controlled mutations and 15 checkable-fact cases**. These are deliberately small, inspectable inputs for the offline detector. They are not natural production bugs or independently human-reviewed labels.
 
 ## Provenance and separation
 
@@ -8,6 +8,7 @@ This directory contains **28 development cases, 24 challenge cases and 12 source
 - Development results were used to fix historical-signature and HTML-comment rewrites.
 - Challenge scoring begins after the development fix is committed. The author and related syntax grammar are shared; call it a reserved challenge split, not a blind independent benchmark.
 - `source-backed.jsonl` freezes isolated functions from three real local Git snapshots: DocAtlas, Mailayer and DRAX TBS. Commit IDs, paths, line ranges and source hashes are recorded. Documentation and mutations are constructed; no natural-history effectiveness claim follows.
+- `facts.jsonl` covers option tables, `--help` text and environment-variable defaults: 9 stale docs (7 provable, 2 that must stay review) and 6 traps (already current, example column, history row, usage example). It was written alongside the feature and is a regression check, not an independent test.
 - `load_cases` rejects duplicate IDs/input pairs, missing labels and labels outside the after-snapshot sections. Split checks reject identical input pairs crossing development/challenge.
 - Labels and gold text were authored independently of the tool's returned decisions, using the stated code changes. They remain AI-assisted author labels pending independent human review.
 
@@ -41,6 +42,7 @@ Wilson intervals are descriptive binomial intervals. Related constructed cases a
 PYTHONPATH=src python scripts/evaluate.py --split development --output artifacts/evaluation/development-v0.1.1
 PYTHONPATH=src python scripts/evaluate.py --split challenge --output artifacts/evaluation/challenge-v0.1.1
 PYTHONPATH=src python scripts/evaluate.py --split source-backed --output artifacts/evaluation/source-backed-v0.1.1
+PYTHONPATH=src python scripts/evaluate.py --split facts --output artifacts/evaluation/facts-v1
 PYTHONPATH=src python scripts/coverage_report.py
 ```
 

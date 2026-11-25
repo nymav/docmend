@@ -40,7 +40,8 @@ class ParserTests(unittest.TestCase):
         units=parse_code({'a.py':'@app.command(name="serve")\n@click.option("--port",default=8000)\ndef main(port): return port\n'})
         sections=parse_docs({'a.md':'# Usage\nRun serve with --port.\n'})
         graph=build_index(units,sections)
-        self.assertEqual(len(graph['links']),1)
+        # The command links, and so does its --port option (a config unit).
+        self.assertEqual({l['unit'] for l in graph['links']},{'a.py::main','a.py::--port'})
         self.assertIn('--port',units['a.py::main'].facts['cli_names'])
 
     def test_comments_whitespace_docstring_ignored(self):
@@ -510,3 +511,48 @@ class BehaviourScopeTests(unittest.TestCase):
             self.assertEqual(len(self.run_doc(doc,'subject').findings),1,doc)
     def test_invalid_scope(self):
         with self.assertRaises(DocMendError):Config.from_text('behaviour_scope = "some"\n')
+
+
+class CheckableFactTests(unittest.TestCase):
+    """Option tables, --help defaults and environment variables are declared facts."""
+    def fix(self, before, after, doc, path='docs/a.md'):
+        b={**before,path:doc}
+        report,_=analyze_files(b,{**b,**after})
+        return report, {e.section_id:e.after for e in report.edits}
+    def test_option_table_default_is_fixed(self):
+        doc='# connect\n\n| Parameter | Default | Meaning |\n|---|---|---|\n| `timeout` | `30` | Seconds |\n| `retries` | `3` | Attempts |\n'
+        r,edits=self.fix({'m.py':'def connect(timeout=30, retries=3):\n    pass\n'},{'m.py':'def connect(timeout=60, retries=3):\n    pass\n'},doc)
+        self.assertEqual(r.findings[0].status,'stale')
+        self.assertIn('| `timeout` | `60` |',list(edits.values())[0]);self.assertIn('| `retries` | `3` |',list(edits.values())[0])
+    def test_table_needs_owner_named(self):
+        doc='# Usage\n\n| Parameter | Default |\n|---|---|\n| `timeout` | `30` |\n'
+        r,edits=self.fix({'m.py':'def connect(timeout=30):\n    pass\n'},{'m.py':'def connect(timeout=60):\n    pass\n'},doc)
+        self.assertEqual(edits,{})
+    def test_table_without_default_column_is_not_a_fact(self):
+        doc='# connect\n\n| Parameter | Example |\n|---|---|\n| `timeout` | `30` |\n'
+        r,edits=self.fix({'m.py':'def connect(timeout=30):\n    pass\n'},{'m.py':'def connect(timeout=60):\n    pass\n'},doc)
+        self.assertEqual(edits,{})
+    def test_click_help_default_is_fixed(self):
+        doc='# serve\n\n```text\nOptions:\n  -p, --port INTEGER  Port to bind.  [default: 8000]\n  --help              Show this message.\n```\n'
+        r,edits=self.fix({'cli.py':'@click.option("--port", default=8000)\ndef serve(port): pass\n'},{'cli.py':'@click.option("--port", default=9000)\ndef serve(port): pass\n'},doc)
+        self.assertIn('[default: 9000]',list(edits.values())[0])
+    def test_argparse_help_default_is_fixed(self):
+        doc='# CLI\n\n```\n  --workers N   worker count (default: 4)\n```\n'
+        r,edits=self.fix({'cli.py':'p.add_argument("--workers", default=4)\n'},{'cli.py':'p.add_argument("--workers", default=8)\n'},doc)
+        self.assertIn('(default: 8)',list(edits.values())[0])
+    def test_env_var_table_is_fixed(self):
+        doc='# Configuration\n\n| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `30` |\n'
+        code=lambda v:{'settings.py':f'import os\nTIMEOUT = int(os.environ.get("APP_TIMEOUT", "{v}"))\n'}
+        r,edits=self.fix(code(30),code(60),doc)
+        self.assertIn('| `APP_TIMEOUT` | `60` |',list(edits.values())[0])
+    def test_getenv_unit(self):
+        u=parse_code({'s.py':'import os\nA = os.getenv("APP_MODE", "fast")\nB = os.get("X", 1)\n'})
+        self.assertEqual(u['s.py::env:APP_MODE'].facts['value'],"'fast'");self.assertNotIn('s.py::env:X',u)
+    def test_history_rows_are_skipped(self):
+        doc='# connect\n\n| Parameter | Default |\n|---|---|\n| `timeout` (old) | `30` |\n'
+        r,edits=self.fix({'m.py':'def connect(timeout=30):\n    pass\n'},{'m.py':'def connect(timeout=60):\n    pass\n'},doc)
+        self.assertEqual(edits,{})
+    def test_value_differing_from_old_is_left_for_review(self):
+        doc='# connect\n\n| Parameter | Default |\n|---|---|\n| `timeout` | `45` |\n'
+        r,edits=self.fix({'m.py':'def connect(timeout=30):\n    pass\n'},{'m.py':'def connect(timeout=60):\n    pass\n'},doc)
+        self.assertEqual(edits,{})
