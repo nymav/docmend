@@ -177,3 +177,40 @@ case("phrase-no-backticks", "stale", "review", fn(FETCH.format(30)), fn(FETCH.fo
      H("For fetch, timeout defaults to 30.", "fetch"))
 case("phrase-cli-help-output", "stale", "review", fn("hello(name='World')"), fn("hello(name='Earth')"),
      H("`hello` prints:\n\n```\n--name TEXT  [default: World]\n```", "hello"))
+
+# K. Option tables, captured --help text and environment variables.
+TABLE = "| Parameter | Default |\n|---|---|\n| `timeout` | `{}` |\n| `retries` | `3` |"
+case("table-param", "stale", "fixed", fn("fetch(url, timeout=30, retries=3)"), fn("fetch(url, timeout=60, retries=3)"),
+     H(TABLE.format(30), "fetch"), H(TABLE.format(60), "fetch"))
+case("table-param-string", "stale", "fixed", fn("read(path, encoding='utf-8')"), fn("read(path, encoding='latin-1')"),
+     H("Options for `read`:\n\n| Option | Default |\n|---|---|\n| `encoding` | `utf-8` |", "Reading"), H("Options for `read`:\n\n| Option | Default |\n|---|---|\n| `encoding` | `latin-1` |", "Reading"))
+case("table-current", "ok", "quiet", fn("fetch(url, timeout=30, retries=3)"), fn("fetch(url, timeout=60, retries=3)"),
+     H(TABLE.format(60), "fetch"))
+case("table-unrelated-param", "ok", "review", fn("fetch(url, timeout=30, retries=3)"), fn("fetch(url, timeout=60, retries=3)"),
+     H("| Parameter | Default |\n|---|---|\n| `retries` | `3` |", "fetch"))
+case("table-example-column", "ok", "review", fn("fetch(url, timeout=30)"), fn("fetch(url, timeout=60)"),
+     H("| Parameter | Example |\n|---|---|\n| `timeout` | `30` |", "fetch"))
+case("table-no-owner", "stale", "review", fn("fetch(url, timeout=30)"), fn("fetch(url, timeout=60)"),
+     H("Calls `fetch`.\n\nTune these for slow networks.\n\nLower values fail faster.\n\n" + "| Parameter | Default |\n|---|---|\n| `timeout` | `30` |", "Tuning"))
+case("table-old-row", "ok", "review", fn("fetch(url, timeout=30)"), fn("fetch(url, timeout=60)"),
+     H("| Parameter | Default |\n|---|---|\n| `timeout` (previous) | `30` |", "fetch"))
+case("table-config", "stale", "fixed", "MAX_ITEMS = 100\n", "MAX_ITEMS = 250\n",
+     H("| Setting | Default |\n|---|---|\n| `MAX_ITEMS` | `100` |"), H("| Setting | Default |\n|---|---|\n| `MAX_ITEMS` | `250` |"))
+CLICK = 'import click\n\n@click.command()\n@click.option("--port", default={})\ndef serve(port):\n    pass\n'
+HELP = "```text\nOptions:\n  -p, --port INTEGER  Port.  [default: {}]\n```"
+case("help-click", "stale", "fixed", CLICK.format(8000), CLICK.format(9000), H(HELP.format(8000), "serve"), H(HELP.format(9000), "serve"), code_path="cli.py")
+case("help-click-current", "ok", "quiet", CLICK.format(8000), CLICK.format(9000), H(HELP.format(9000), "serve"), code_path="cli.py")
+case("help-click-example", "ok", "review", CLICK.format(8000), CLICK.format(9000),
+     H("```text\n$ serve --port 8000   # example\n```", "serve"), code_path="cli.py")
+AP = 'import argparse\np = argparse.ArgumentParser()\np.add_argument("--workers", default={})\n'
+case("help-argparse", "stale", "fixed", AP.format(4), AP.format(8),
+     H("```\n  --workers N  workers (default: 4)\n```", "CLI"), H("```\n  --workers N  workers (default: 8)\n```", "CLI"), code_path="tool.py")
+ENV = 'import os\nT = os.environ.get("APP_TIMEOUT", "{}")\n'
+case("env-table", "stale", "fixed", ENV.format(30), ENV.format(60),
+     H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `30` |"), H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `60` |"), code_path="cfg.py")
+case("env-phrase", "stale", "fixed", ENV.format(30), ENV.format(60),
+     H("`APP_TIMEOUT` defaults to `30`."), H("`APP_TIMEOUT` defaults to `60`."), code_path="cfg.py")
+case("env-other-value", "stale", "review", ENV.format(30), ENV.format(60),
+     H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `45` |"), code_path="cfg.py")
+case("env-current", "ok", "quiet", ENV.format(30), ENV.format(60),
+     H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `60` |"), code_path="cfg.py")

@@ -239,6 +239,131 @@ def _phrased_values(section: Section, change: Change):
     return found
 
 
+_NAME_HEADER = re.compile(r"^(?:option|options|parameter|parameters|param|name|setting|settings|variable|env(?:ironment)?(?: variable)?|field|flag|flags|argument|arg|key)$", re.I)
+_DEFAULT_HEADER = re.compile(r"^default(?: value)?$", re.I)
+_HELP_DEFAULT = re.compile(r"[\[(]default:?\s*(?P<value>[^\])\n]{1,120}?)\s*[\])]", re.I)
+
+
+def _cells(line: str):
+    """Markdown table cells as (start, end, text) relative to the line."""
+    body = line.rstrip("\r\n")
+    if body.count("|") < 2:
+        return None
+    s = body.strip()
+    lead = len(body) - len(body.lstrip())
+    inner_start = lead + (1 if s.startswith("|") else 0)
+    inner_end = lead + len(s) - (1 if s.endswith("|") else 0)
+    cells, pos = [], inner_start
+    for part in body[inner_start:inner_end].split("|"):
+        a = pos + len(part) - len(part.lstrip())
+        cells.append((a, a + len(part.strip()), part.strip()))
+        pos += len(part) + 1
+    return cells
+
+
+def _table_and_help_rows(section: Section):
+    """(subject, value_start, value_end, written, context_line) from option tables and help text.
+
+    Tables need a name-like header (Option, Parameter, Name, Variable, Flag,
+    Field, Key...) and a "Default" header. Help text is a line in a code block
+    that starts with a --flag and ends in [default: x] or (default: x).
+    History sections and rows that say "was"/"old"/"example" are skipped.
+    """
+    text = section.text
+    if re.search(r"\b(?:history|changelog|archive|deprecated|migration)\b", section.heading, re.I):
+        return
+    lines = text.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    fence, i = None, 0
+    while i < len(lines):
+        line = lines[i]
+        f = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if f:
+            if fence is None:
+                fence = f[1]
+            elif f[1][0] == fence[0] and len(f[1]) >= len(fence) and not line[f.end():].strip():
+                fence = None
+            i += 1
+            continue
+        if fence is not None:
+            m = re.match(r"^\s*(?:-\w,\s*)?(--[\w-]+)\b", line)
+            d = _HELP_DEFAULT.search(line)
+            if m and d and not re.search(_HISTORY, line, re.I):
+                yield m[1], starts[i] + d.start("value"), starts[i] + d.end("value"), d["value"], line
+            i += 1
+            continue
+        head = _cells(line)
+        sep = _cells(lines[i + 1]) if i + 1 < len(lines) else None
+        if head and sep and all(re.fullmatch(r":?-{3,}:?", c[2]) for c in sep):
+            names = [k for k, c in enumerate(head) if _NAME_HEADER.match(c[2].strip("*_ "))]
+            defaults = [k for k, c in enumerate(head) if _DEFAULT_HEADER.match(c[2].strip("*_ "))]
+            j = i + 2
+            while j < len(lines) and _cells(lines[j]):
+                row = _cells(lines[j])
+                if names and defaults and len(row) == len(head) and not re.search(_HISTORY, lines[j], re.I):
+                    subject_cell, value_cell = row[names[0]], row[defaults[0]]
+                    a, b, written = value_cell
+                    q = re.fullmatch(r"`([^`]+)`", written)
+                    if q:
+                        a, b, written = a + 1, b - 1, q[1]
+                    if written and written not in ("-", "—", "–", "None given", "required"):
+                        for alias in re.split(r"\s*,\s*|\s*/\s*", subject_cell[2].replace("`", "")):
+                            if alias:
+                                yield alias.split("=")[0].split()[0], starts[j] + a, starts[j] + b, written, "".join(lines[max(0, i - 3):i + 1])
+                j += 1
+            i = j
+            continue
+        i += 1
+
+
+def _tabular_values(section: Section, change: Change):
+    """Option-table rows and --help defaults about this change, as (start, end, old, new).
+
+    Same proof rule as prose defaults: the subject is exactly one changed
+    parameter (whose function the heading or the lines above the table name),
+    or this config name / CLI flag / environment variable, and the written
+    value equals the old value by meaning.
+    """
+    old, new = change.before, change.after
+    if change.kind != "contract" or not old or not new or old.kind != new.kind:
+        return []
+    if old.kind == "function":
+        if old.facts.get("language"):
+            return []
+        b, a = old.facts.get("params", {}), new.facts.get("params", {})
+        if set(b) != set(a):
+            return []
+        subjects = {k: (b[k], a[k]) for k in b if b[k] is not None and a[k] is not None and not _same_value(b[k], a[k])}
+        owner = old.name.rsplit(".", 1)[-1]
+    elif old.kind == "config":
+        pv, cv = old.facts.get("value"), new.facts.get("value")
+        if pv is None or cv is None or _same_value(str(pv), str(cv)):
+            return []
+        subjects = {old.name: (str(pv), str(cv))}
+        owner = old.facts.get("owner")
+        if owner and re.search(r"(?<!\w)" + re.escape(owner) + r"(?!\w)", section.text):
+            subjects[old.name.rsplit(".", 1)[-1]] = (str(pv), str(cv))
+        owner = None
+    else:
+        return []
+    found = []
+    for subject, start, end, written, context in _table_and_help_rows(section):
+        if subject not in subjects:
+            continue
+        if owner:
+            named = re.compile(r"(?<!\w)" + re.escape(owner) + r"(?!\w)")
+            if not (named.search(section.heading) or named.search(context)):
+                continue
+        previous, current = subjects[subject]
+        if _same_value(written, previous):
+            found.append((start, end, previous, _in_doc_style(current, written)))
+        elif (_unquote(previous) or None) == written:
+            found.append((start, end, previous, _unquote(current) or current))
+    return found
+
+
 def _unquote(value: str) -> str | None:
     try:
         parsed = ast.literal_eval(value)
@@ -318,6 +443,10 @@ def _static_rewrite(section: Section, change: Change) -> tuple[str, str] | None:
         if not any(a < end and start < b for a, b, _ in replacements):
             replacements.append((start, end, text))
             reasons.append("Documented default stated in prose differs from the new value")
+    for start, end, _, text in _tabular_values(section, change):
+        if not any(a < end and start < b for a, b, _ in replacements):
+            replacements.append((start, end, text))
+            reasons.append("Documented default in an option table or help text differs from the new value")
     replacements.sort()
     if not replacements:
         return None
@@ -335,10 +464,11 @@ def _verify_rewrite(section: Section, updated: str, change: Change) -> bool:
         return False  # Old facts remain after one pass; refuse a partial repair.
     old, new = change.before, change.after
     from dataclasses import replace as _replace
-    before_phrases = _phrased_values(section, change)
+    before_phrases = _phrased_values(section, change) + _tabular_values(section, change)
     if before_phrases:
-        # No phrased old value may remain after the rewrite.
-        if _phrased_values(_replace(section, text=updated), change):
+        # No phrased, tabled or help-text old value may remain after the rewrite.
+        changed = _replace(section, text=updated)
+        if _phrased_values(changed, change) or _tabular_values(changed, change):
             return False
     snippets = [v for _, _, v in _facts(updated, section.heading, section.path.endswith('.rst'))]
     if before_phrases:
@@ -507,6 +637,11 @@ def _diagnose(section: Section, changes: list[Change], *, ambiguous: bool = Fals
                 current = new.facts["signature"] in snippets
             elif old.kind == "config" and old.facts.get("value") != new.facts.get("value"):
                 current = any(_config_match(new, str(new.facts["value"]), value, section.text) for value in snippets)
+            if not current and changes[0].kind == "contract":
+                # A table row or --help line already states the new value (and
+                # none states the old one, or the rewrite above would have run).
+                from dataclasses import replace as _swap
+                current = bool(_tabular_values(section, _swap(changes[0], before=new, after=old)))
             if current:
                 return Finding(section.id, section.path, section.heading, "accurate", "Explicit documented signature/config literal matches the new contract; surrounding prose is not semantically certified", ids, 1.0), None
     if provider:
