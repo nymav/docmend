@@ -29,8 +29,11 @@ Install the CLI:
 ```sh
 python -m pip install .
 docmend --version
+docmend init --repo /path/to/repository
 docmend check --repo /path/to/repository --base BASE_COMMIT --head HEAD
 ```
+
+`docmend init` looks at the repository and writes two files: `.docmend.toml`, with include patterns for the file types it finds (Markdown, MDX, reStructuredText, JavaScript/TypeScript) and one scope per package folder in a monorepo, and `.github/workflows/docmend.yml`, which reports on every pull request without failing it. Use `--fail-on stale` or `--fail-on review` to make the workflow block merges, `--no-workflow` for the config only, and `--force` to replace existing files. Review both files and commit them to the default branch.
 
 The base and head commits must exist locally. The analysis uses Git blobs, not uncommitted working-tree code. Config is read from `.docmend.toml` at the **base** commit; untrusted PR config cannot redirect provider traffic. Start with `.docmend.example.toml`, edit it and commit it before using it as a trusted base.
 
@@ -38,6 +41,7 @@ The base and head commits must exist locally. The analysis uses Git blobs, not u
 
 | Command | Purpose |
 |---|---|
+| `init` | Write a `.docmend.toml` tuned to the repository (file types, monorepo scopes) and a report-only GitHub workflow; never overwrites without `--force` |
 | `index --base SHA --head SHA` | Persist code units, document sections, graph links and changed-line evidence |
 | `check --base SHA --head SHA` | Diagnose drift and write JSON, Markdown and patch artifacts |
 | `apply --report path/report.json` | Recompute static evidence, verify HEAD/file hashes, then apply safe edits locally |

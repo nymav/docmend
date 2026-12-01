@@ -39,6 +39,11 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--pr", type=int, required=True)
             sub.add_argument("--include-drafts", action="store_true")
             sub.add_argument("--suggest", action="store_true", help="Post repairs as GitHub suggestions on changed PR lines instead of a fix PR")
+    setup = subs.add_parser("init", help="Write a starting .docmend.toml and GitHub workflow for this repository")
+    setup.add_argument("--repo", type=Path, default=Path.cwd())
+    setup.add_argument("--force", action="store_true", help="Overwrite existing files")
+    setup.add_argument("--no-workflow", action="store_true", help="Write only .docmend.toml")
+    setup.add_argument("--fail-on", choices=("review", "stale", "never"), default="never", help="When the workflow fails a PR (default: report only)")
     recovery = subs.add_parser("recover")
     recovery.add_argument("--repo", type=Path, default=Path.cwd())
     recovery.add_argument("--confirm-no-active-writer", action="store_true")
@@ -52,6 +57,10 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == "init":
+            from .init import init
+            print(json.dumps(init(args.repo, force=args.force, workflow=not args.no_workflow, fail_on=args.fail_on), indent=2))
+            return 0
         store = GitStore(args.repo)
         if args.command == "recover":
             print(json.dumps({"recovered": recover_local(store.root, confirm_no_active_writer=args.confirm_no_active_writer)}))
