@@ -214,3 +214,30 @@ case("env-other-value", "stale", "review", ENV.format(30), ENV.format(60),
      H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `45` |"), code_path="cfg.py")
 case("env-current", "ok", "quiet", ENV.format(30), ENV.format(60),
      H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `60` |"), code_path="cfg.py")
+
+# M. Config examples introduced as defaults: YAML, TOML, JSON and env blocks.
+SET = "from dataclasses import dataclass\n\n@dataclass\nclass Settings:\n    timeout: int = {}\n    debug: bool = {}\n"
+def cfgdoc(lang, body, intro="Default configuration:"):
+    return H(f"`Settings` fields.\n\n{intro}\n\n```{lang}\n{body}\n```", "Settings")
+case("block-yaml", "stale", "fixed", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("yaml", "settings:\n  timeout: 30\n  debug: false"), cfgdoc("yaml", "settings:\n  timeout: 60\n  debug: false"))
+case("block-yaml-bool", "stale", "fixed", SET.format(30, "False"), SET.format(30, "True"),
+     cfgdoc("yaml", "timeout: 30\ndebug: false"), cfgdoc("yaml", "timeout: 30\ndebug: true"))
+case("block-toml", "stale", "fixed", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("toml", "[settings]\ntimeout = 30"), cfgdoc("toml", "[settings]\ntimeout = 60"))
+case("block-json", "stale", "fixed", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("json", '{\n  "timeout": 30,\n  "debug": false\n}'), cfgdoc("json", '{\n  "timeout": 60,\n  "debug": false\n}'))
+case("block-env", "stale", "fixed", 'import os\nT = os.environ.get("APP_TIMEOUT", "30")\n', 'import os\nT = os.environ.get("APP_TIMEOUT", "60")\n',
+     H("Defaults:\n\n```bash\nexport APP_TIMEOUT=30\n```"), H("Defaults:\n\n```bash\nexport APP_TIMEOUT=60\n```"), code_path="cfg.py")
+case("block-current", "ok", "quiet", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("yaml", "timeout: 60"))
+case("block-not-declared", "ok", "review", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("yaml", "timeout: 30", "For a slow network, use:"))
+case("block-example-intro", "ok", "review", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("yaml", "timeout: 30", "Example default configuration:"))
+case("block-old-comment", "ok", "review", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("yaml", "timeout: 30  # old default"))
+case("block-no-owner", "stale", "review", SET.format(30, "False"), SET.format(60, "False"),
+     H("Default configuration:\n\n```yaml\ntimeout: 30\n```\n\nSee `timeout`.", "Tuning"))
+case("block-other-key", "ok", "quiet", SET.format(30, "False"), SET.format(60, "False"),
+     cfgdoc("yaml", "retries: 30\ntimeout_ms: 30"))
