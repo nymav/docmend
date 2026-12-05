@@ -2,7 +2,11 @@
 import collections
 import unittest
 
-from stress.cases import CASES
+from docmend import jsparse
+from stress.cases import CASES as ALL_CASES
+
+# JS/TS cases need the docmend[js] extra; CI installs it in its own step.
+CASES = [c for c in ALL_CASES if not c.get("js") or jsparse.available()]
 from stress.runner import outcome, violations
 
 
@@ -15,6 +19,7 @@ class StressSuite(unittest.TestCase):
         names = [c["name"] for c in CASES]
         self.assertEqual(len(names), len(set(names)))
         self.assertGreaterEqual(len(CASES), 80)
+        self.assertEqual(len(names), len({c["name"] for c in ALL_CASES} & set(names)))
         for c in CASES:
             self.assertIn(c["truth"], ("stale", "ok"))
             self.assertIn(c["expect"], ("fixed", "review", "quiet"))

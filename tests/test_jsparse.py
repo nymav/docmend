@@ -56,3 +56,31 @@ class JsParseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(jsparse.available(), "docmend[js] extra not installed")
+class JsDefaultTests(unittest.TestCase):
+    def test_defaults_and_blind_signature(self):
+        u = {x.name: x for x in jsparse.parse_js("a.ts", "export function f(url: string, t: number = 30, { r = 3, v = false, h } = {}) { return 1 }\nconst g = (x, y = -1, z = foo()) => x\n")}
+        self.assertEqual(u["f"].facts["defaults"], {"t": "30", "r": "3", "v": "False"})
+        self.assertEqual(u["g"].facts["defaults"], {"y": "-1"})
+        a = jsparse.parse_js("a.js", "function f(a, b = 1) {}\n")[0].facts["blind"]
+        b = jsparse.parse_js("a.js", "function f(a, b = 2) {}\n")[0].facts["blind"]
+        c = jsparse.parse_js("a.js", "function f(a, c = 1) {}\n")[0].facts["blind"]
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+
+
+class JsDocRepairValidationTests(unittest.TestCase):
+    def edit(self, before, after):
+        from docmend.models import Edit
+        return Edit("a.ts::f#docstring", "a.ts", 0, 3, before, after, "h", "safe", "r")
+    def test_comment_only_change_is_allowed(self):
+        from docmend.repair import validate_edit
+        validate_edit(self.edit("/**\n * @param {number} [t=30]\n */\n", "/**\n * @param {number} [t=60]\n */\n"))
+    def test_code_change_is_rejected(self):
+        from docmend.models import DocMendError
+        from docmend.repair import validate_edit
+        for after in ("/**\n * @param {number} [t=60]\n */ x = 1\n", "/**\n */\n/** a */\n", "const t = 60;\n\n\n"):
+            with self.assertRaises(DocMendError):
+                validate_edit(self.edit("/**\n * @param {number} [t=30]\n */\n", after))

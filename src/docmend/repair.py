@@ -12,6 +12,18 @@ from .recovery import JOURNAL, write_journal, clear_journal, sync_directory, aud
 from .models import DocMendError, Edit, digest
 
 
+_JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+
+
+def _validate_jsdoc_edit(edit: Edit) -> None:
+    """A JS/TS edit may only change the text inside one /** ... */ comment."""
+    block = re.compile(r"\s*/\*\*(?:(?!\*/).)*\*/\s*", re.S)
+    if not block.fullmatch(edit.before) or not block.fullmatch(edit.after) or edit.before == edit.after:
+        raise DocMendError("JSDoc repair must change only the comment text")
+    if edit.start < 0 or edit.end <= edit.start or edit.before.count("\n") != edit.after.count("\n"):
+        raise DocMendError("JSDoc repair must keep the comment's lines")
+
+
 def _validate_docstring_edit(edit: Edit) -> None:
     """A code edit may only change the text of one docstring, nothing else."""
     import ast
@@ -37,10 +49,13 @@ def validate_edit(edit: Edit) -> None:
     if not isinstance(edit.path, str) or type(edit.start) is not int or type(edit.end) is not int or not all(isinstance(x,str) for x in (edit.before,edit.after,edit.file_hash)):
         raise DocMendError("Malformed repair field types")
     p = PurePosixPath(edit.path)
-    docstring = edit.section_id.endswith("#docstring") and edit.path.endswith(".py")
+    jsdoc = edit.section_id.endswith("#docstring") and edit.path.endswith(_JS_SUFFIXES)
+    docstring = edit.section_id.endswith("#docstring") and (edit.path.endswith(".py") or jsdoc)
     if p.is_absolute() or ".." in p.parts or "\\" in edit.path or not (edit.path.endswith(DOC_SUFFIXES) or docstring) or any(x == ".git" for x in p.parts):
         raise DocMendError("Repair target must be a repository-relative Markdown or reStructuredText file")
-    if docstring:
+    if jsdoc:
+        _validate_jsdoc_edit(edit)
+    elif docstring:
         _validate_docstring_edit(edit)
         if edit.mode != "safe" or edit.evidence != "static":
             raise DocMendError("Docstring repairs must be static safe edits")
