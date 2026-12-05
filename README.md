@@ -157,6 +157,15 @@ The `facts` split covers option tables, captured `--help` text (click and argpar
 | requests | 470 | 11.3% | 8.6% | 1.3× |
 | httpx | 875 | 6.1% | 5.0% | 1.2× |
 | typer | 538 | 30.9% | 11.0% | 2.8× |
+| axios (JS) | 1,442 | 10.1% | 5.3% | 1.9× |
+| got (TS) | 2,649 | 9.7% | 4.2% | 2.3× |
+
+The JavaScript/TypeScript rows use `--js`, which mines `.js`/`.ts` source as well, excluding tests, type declarations and bundles. got's volume comes mostly from one large `Options` class whose getters and setters link to most of its option docs. Three cuts were tested and rejected because the flags they removed were confirmed at or above chance:
+- ignoring names that appear only inside URLs: the removed flags were confirmed 11% of the time, against a 4.2% baseline;
+- skipping body-only changes to weakly named methods: confirmed 83% of the time on typer;
+- skipping big commits: still confirmed 9–10% of the time.
+
+The volume on these repositories is signal, not noise to cut blindly.
 
 **Automatic fixes on real history: 0.** Not because the rules refused: in these 1,200 commits, default and config values rarely changed (requests: 6, all private regexes or `setup.py`; httpx: 39, almost all one `verify=True` → `None` change), and no linked doc stated an old value as a checkable fact. Automatic fixes matter where docs state defaults explicitly (API references, internal tools, config-heavy apps); on mature libraries DocMend's value is the review flags.
 
@@ -174,6 +183,8 @@ Reproduce:
 PYTHONPATH=src:tests python -m unittest test_stress
 git clone https://github.com/pallets/click /tmp/click
 python scripts/mine_history.py /tmp/click --commits 300 --window 30 --output artifacts/history/click
+pip install 'docmend[js]' && git clone https://github.com/axios/axios /tmp/axios
+python scripts/mine_history.py /tmp/axios --js --commits 300 --window 30 --output artifacts/history/axios
 ```
 
 ## Expanded evaluation (0.1.1)

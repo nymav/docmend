@@ -40,3 +40,17 @@ class MineHistoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JsMiningConfigTests(unittest.TestCase):
+    def test_js_exclusions_skip_tests_types_and_bundles(self):
+        import importlib.util, pathlib
+        spec = importlib.util.spec_from_file_location("mine_history", pathlib.Path(__file__).resolve().parents[1] / "scripts" / "mine_history.py")
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        from dataclasses import replace
+        from docmend.config import Config
+        cfg = replace(Config(), include=Config().include + mod.JS_PATTERNS, exclude=Config().exclude + mod.JS_EXCLUDE)
+        self.assertTrue(cfg.accepts("lib/core/Axios.js"))
+        self.assertTrue(cfg.accepts("source/core/options.ts"))
+        for p in ("test/unit/a.js", "lib/a.test.js", "index.d.ts", "dist/axios.min.js", "src/x.spec.ts"):
+            self.assertFalse(cfg.accepts(p), p)

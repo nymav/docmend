@@ -78,6 +78,13 @@ def doc_paths(repo, rev, cfg):
     return [p for p in git(repo, "ls-tree", "-r", "--name-only", rev).splitlines() if p.endswith(DOC) and cfg.accepts(p)]
 
 
+CODE_SUFFIXES = (".py",)
+JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+JS_PATTERNS = tuple("*" + s for s in JS_SUFFIXES)
+# Tests, type declarations, bundles and examples are not documented API.
+JS_EXCLUDE = ("test/*", "tests/*", "*/test/*", "*/tests/*", "*.test.*", "*.spec.*", "*.d.ts", "dist/*", "node_modules/*", "*.min.js", "examples/*", "benchmark/*")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("repo")
@@ -85,6 +92,7 @@ def main(argv=None) -> int:
     ap.add_argument("--window", type=int, default=30)
     ap.add_argument("--output", default="artifacts/history")
     ap.add_argument("--behaviour-scope", choices=["subject", "all"], help="Override behaviour_scope (to measure its effect)")
+    ap.add_argument("--js", action="store_true", help="Also mine JavaScript/TypeScript code (needs the docmend[js] extra)")
     ap.add_argument("--keep-history-docs", action="store_true", help="Also check changelogs (to measure their effect)")
     a = ap.parse_args(argv)
     repo = a.repo
@@ -104,7 +112,11 @@ def main(argv=None) -> int:
         if a.behaviour_scope:
             from dataclasses import replace as _r
             cfg = _r(cfg, behaviour_scope=a.behaviour_scope)
-        code = [p for p in changed if p.endswith(".py") and cfg.accepts(p)]
+        if a.js:
+            from dataclasses import replace as _js
+            cfg = _js(cfg, include=tuple(dict.fromkeys(cfg.include + JS_PATTERNS)),
+                      exclude=tuple(dict.fromkeys(cfg.exclude + JS_EXCLUDE)))
+        code = [p for p in changed if p.endswith(CODE_SUFFIXES + (JS_SUFFIXES if a.js else ())) and cfg.accepts(p)]
         if not code:
             continue
         stats["code_commits"] += 1
