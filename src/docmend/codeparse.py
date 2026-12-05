@@ -59,6 +59,36 @@ def _body(nodes: list[ast.stmt], params: set[str] | frozenset = frozenset()) -> 
     return ast.dump(module, include_attributes=False)
 
 
+def _typer_options(node) -> dict:
+    """{param: (flag, Option call)} for a typer command's Option() parameters.
+
+    Only functions decorated with .command()/.callback() count. The flag is
+    the first explicit "--name" in the Option call, else --param-name.
+    """
+    if not any(isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr in ("command", "callback") for d in node.decorator_list):
+        return {}
+    args = node.args
+    positional = args.posonlyargs + args.args
+    pairs = list(zip(positional[len(positional) - len(args.defaults):], args.defaults)) + list(zip(args.kwonlyargs, args.kw_defaults))
+    found = {}
+    for a, value in pairs:
+        if isinstance(value, ast.Call) and (value.func.attr if isinstance(value.func, ast.Attribute) else getattr(value.func, "id", None)) == "Option":
+            named = [x.value for x in value.args if isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value.startswith("--")]
+            found[a.arg] = (named[0] if named else "--" + a.arg.replace("_", "-"), value)
+    return found
+
+
+def _option_blind(node) -> str:
+    """The signature with typer Option defaults blanked: what else changed."""
+    import copy
+    args = copy.deepcopy(node.args)
+    for call in [v for v in [*args.defaults, *args.kw_defaults] if isinstance(v, ast.Call)]:
+        if (call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)) == "Option":
+            call.keywords = [k for k in call.keywords if k.arg != "default"]
+            call.args = [x for x in call.args if isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value.startswith("-")]
+    return node.name + "(" + ast.unparse(args) + ")"
+
+
 def parse_python(path: str, text: str) -> list[CodeUnit]:
     try:
         tree = ast.parse(text, filename=path)
@@ -85,7 +115,14 @@ def parse_python(path: str, text: str) -> list[CodeUnit]:
                     cli_names += [k.value.value for k in decorator.keywords if k.arg == "name" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)]
             contract = json.dumps({"signature": signature, "return": _literal(node.returns), "decorators": decorators, "async": isinstance(node, ast.AsyncFunctionDef)}, sort_keys=True)
             start = min([node.lineno, *[d.lineno for d in node.decorator_list]])
-            units.append(CodeUnit(f"{path}::{name}", path, name, "function", start, node.end_lineno or node.lineno, "".join(lines[start-1:node.end_lineno]), contract, digest(_body(node.body, {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a})), {"signature": signature, "params": defaults, "decorators": decorators, "cli_names": cli_names}))
+            units.append(CodeUnit(f"{path}::{name}", path, name, "function", start, node.end_lineno or node.lineno, "".join(lines[start-1:node.end_lineno]), contract, digest(_body(node.body, {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a})), {"signature": signature, "params": defaults, "decorators": decorators, "cli_names": cli_names, "option_blind": _option_blind(node)}))
+            # typer: each Option() parameter is also a --flag config unit, like click.
+            for flag, call in _typer_options(node).values():
+                value = _default(call)
+                default = next((k.value for k in call.keywords if k.arg == "default"), call.args[0] if call.args else None)
+                if value is not None and isinstance(default, (ast.Constant, ast.UnaryOp)) and not (isinstance(default, ast.Constant) and isinstance(default.value, str) and default.value.startswith("-")) \
+                        and not any(u.id == f"{path}::{flag}" for u in units):
+                    units.append(CodeUnit(f"{path}::{flag}", path, flag, "config", call.lineno, call.end_lineno or call.lineno, "".join(lines[call.lineno-1:call.end_lineno]), json.dumps({"value": value}), digest(json.dumps({"value": value})), {"value": value, "cli_flag": True}))
         elif isinstance(node, ast.ClassDef):
             name = prefix + node.name
             fields = {n.target.id: {"annotation": _literal(n.annotation), "value": _default(n.value)} for n in node.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}

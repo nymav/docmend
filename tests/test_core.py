@@ -577,6 +577,25 @@ class AmbiguousBehaviourTests(unittest.TestCase):
         with self.assertRaises(DocMendError):Config.from_text('skip_ambiguous_behaviour = "yes"\n')
 
 
+class TyperOptionTests(unittest.TestCase):
+    def units(self, src):
+        return parse_code({'m.py': src})
+    def test_command_options_become_flags(self):
+        u = self.units('@app.command()\ndef serve(port: int = typer.Option(8000), max_retries: int = typer.Option(3), name: str = typer.Option("x", "--who"), req: int = typer.Option(...)): pass\n')
+        self.assertEqual(u['m.py::--port'].facts['value'], '8000')
+        self.assertEqual(u['m.py::--max-retries'].facts['value'], '3')
+        self.assertEqual(u['m.py::--who'].facts['value'], "'x'")
+        self.assertNotIn('m.py::--req', u)
+    def test_plain_functions_are_not_commands(self):
+        self.assertNotIn('m.py::--port', self.units('def serve(port: int = typer.Option(8000)): pass\n'))
+    def test_option_blind_ignores_only_defaults(self):
+        a = self.units('@app.command()\ndef s(port: int = typer.Option(1, help="h")): pass\n')['m.py::s']
+        b = self.units('@app.command()\ndef s(port: int = typer.Option(2, help="h")): pass\n')['m.py::s']
+        c = self.units('@app.command()\ndef s(port: int = typer.Option(1, help="new")): pass\n')['m.py::s']
+        self.assertEqual(a.facts['option_blind'], b.facts['option_blind'])
+        self.assertNotEqual(a.facts['option_blind'], c.facts['option_blind'])
+
+
 class FieldDefaultTests(unittest.TestCase):
     def units(self, src):
         return parse_code({'m.py': src})

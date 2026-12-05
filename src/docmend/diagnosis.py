@@ -241,6 +241,9 @@ def _phrased_values(section: Section, change: Change):
 
 _NAME_HEADER = re.compile(r"^(?:option|options|parameter|parameters|param|name|setting|settings|variable|env(?:ironment)?(?: variable)?|field|flag|flags|argument|arg|key)$", re.I)
 _DEFAULT_HEADER = re.compile(r"^default(?: value)?$", re.I)
+# A help line starts with a --flag, after an optional -x, short flag and an
+# optional Rich box border (│).
+_HELP_FLAG = re.compile(r"^[ \t│┃|]*(?:-\w,?\s*)?(--[\w-]+)\b")
 _HELP_DEFAULT = re.compile(r"[\[(]default:?\s*(?P<value>[^\])\n]{1,120}?)\s*[\])]", re.I)
 
 
@@ -339,13 +342,14 @@ def _table_and_help_rows(section: Section):
     starts = [0]
     for line in lines:
         starts.append(starts[-1] + len(line))
-    fence, i, prose, lang, declared, path = None, 0, "", "", False, []
+    fence, i, prose, lang, declared, path, past = None, 0, "", "", False, [], False
     while i < len(lines):
         line = lines[i]
         f = re.match(r"^ {0,3}(`{3,}|~{3,})\s*([\w+-]*)", line)
         if f:
             if fence is None:
                 fence, lang, path = f[1], f[2].lower(), []
+                past = bool(re.search(_HISTORY, prose, re.I) or re.search(r"\b(?:before|previously|used to|older)\b", prose, re.I))
                 declared = lang in _CONFIG_LANGS and not re.search(_HISTORY, prose, re.I) \
                     and bool(re.search(r"\bdefaults?\b[^:]*:\s*$|\bdefault (?:configuration|config|settings|values?)\b.*:\s*$", prose, re.I))
             elif f[1][0] == fence[0] and len(f[1]) >= len(fence) and not line[f.end():].strip():
@@ -353,10 +357,21 @@ def _table_and_help_rows(section: Section):
             i += 1
             continue
         if fence is not None:
-            m = re.match(r"^\s*(?:-\w,\s*)?(--[\w-]+)\b", line)
+            m = _HELP_FLAG.match(line)
             d = _HELP_DEFAULT.search(line)
-            if m and d and not re.search(_HISTORY, line, re.I):
-                yield m[1], starts[i] + d.start("value"), starts[i] + d.end("value"), d["value"], line
+            at = i
+            if m and not d:
+                # Wrapped help: the [default: x] sits on an indented continuation line.
+                k = i + 1
+                while k < len(lines) and k <= i + 3 and lines[k].strip() and not _HELP_FLAG.match(lines[k]) \
+                        and not re.match(r"^ {0,3}(`{3,}|~{3,})", lines[k]) and len(lines[k]) - len(lines[k].lstrip(" │┃|")) > m.start(1):
+                    d = _HELP_DEFAULT.search(lines[k])
+                    if d:
+                        at = k
+                        break
+                    k += 1
+            if m and d and not past and not re.search(_HISTORY, line + lines[at], re.I):
+                yield m[1], starts[at] + d.start("value"), starts[at] + d.end("value"), d["value"], line
             elif declared:
                 for key, a, b, written in _config_line(line, lang, path):
                     yield key, starts[i] + a, starts[i] + b, written, prose
