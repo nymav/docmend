@@ -260,3 +260,25 @@ case("block-no-owner", "stale", "review", SET.format(30, "False"), SET.format(60
      H("Default configuration:\n\n```yaml\ntimeout: 30\n```\n\nSee `timeout`.", "Tuning"))
 case("block-other-key", "ok", "quiet", SET.format(30, "False"), SET.format(60, "False"),
      cfgdoc("yaml", "retries: 30\ntimeout_ms: 30"))
+# N. Pasted --help output for typer commands, Rich boxes and wrapped lines.
+TY = 'import typer\n\napp = typer.Typer()\n\n@app.command()\ndef serve(port: int = typer.Option({}), max_retries: int = typer.Option(3)):\n    pass\n'
+def tyhelp(body, intro="Run `serve --help`:"):
+    return H(f"{intro}\n\n```console\n{body}\n```", "serve")
+case("help-typer-param", "stale", "fixed", TY.format(8000), TY.format(9000),
+     tyhelp("  --port INTEGER  [default: 8000]"), tyhelp("  --port INTEGER  [default: 9000]"), code_path="cli.py")
+case("help-typer-dashed", "stale", "fixed", TY.replace("Option(3)", "Option({})").format(8000, 3), TY.replace("Option(3)", "Option({})").format(8000, 5),
+     tyhelp("  --max-retries INTEGER  [default: 3]"), tyhelp("  --max-retries INTEGER  [default: 5]"), code_path="cli.py")
+case("help-typer-rich-box", "stale", "fixed", TY.format(8000), TY.format(9000),
+     tyhelp("╭─ Options ───────────────────────────╮\n│ --port        INTEGER  [default: 8000] │\n╰─────────────────────────────────────╯"),
+     tyhelp("╭─ Options ───────────────────────────╮\n│ --port        INTEGER  [default: 9000] │\n╰─────────────────────────────────────╯"), code_path="cli.py")
+case("help-wrapped", "stale", "fixed", CLICK.format(8000), CLICK.format(9000),
+     H("```text\nOptions:\n  -p, --port INTEGER  Port the server listens on when\n                      started.  [default: 8000]\n```", "serve"),
+     H("```text\nOptions:\n  -p, --port INTEGER  Port the server listens on when\n                      started.  [default: 9000]\n```", "serve"), code_path="cli.py")
+case("help-typer-current", "ok", "quiet", TY.format(8000), TY.format(9000),
+     tyhelp("  --port INTEGER  [default: 9000]"), code_path="cli.py")
+case("help-old-output", "ok", "review", TY.format(8000), TY.format(9000),
+     tyhelp("  --port INTEGER  [default: 8000]", "Before 2.0 the help read:"), code_path="cli.py")
+case("help-other-flag", "ok", "quiet", TY.format(8000), TY.format(9000),
+     tyhelp("  --portal INTEGER  [default: 8000]"), code_path="cli.py")
+case("help-flag-only", "stale", "fixed", TY.format(8000), TY.format(9000),
+     H("```console\n  --port INTEGER  [default: 8000]\n```", "Usage"), H("```console\n  --port INTEGER  [default: 9000]\n```", "Usage"), code_path="cli.py")

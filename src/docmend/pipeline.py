@@ -58,11 +58,18 @@ def _drop_option_echoes(changes):
     for c in changes:
         old, new = c.before, c.after
         if c.kind == "contract" and old and new and old.kind == new.kind == "function" \
-                and old.facts.get("signature") == new.facts.get("signature") and old.semantic == new.semantic:
+                and old.semantic == new.semantic:
             before, after = old.facts.get("decorators", []), new.facts.get("decorators", [])
             moved = [d for d in set(before) ^ set(after)]
-            if len(before) == len(after) and moved and all(
+            if old.facts.get("signature") == new.facts.get("signature") and len(before) == len(after) and moved and all(
                     (m := re.match(r"^[\w.]*option\(\s*['\"](--[\w-]+)['\"]", d)) and (old.path, m[1]) in flags for d in moved):
+                continue
+            # typer: only Option() parameter defaults moved, each its own reported --flag.
+            bp, ap = old.facts.get("params", {}), new.facts.get("params", {})
+            moved_params = [k for k in bp if bp.get(k) != ap.get(k)]
+            if moved_params and set(bp) == set(ap) and before == after and old.facts.get("option_blind") \
+                    and old.facts.get("option_blind") == new.facts.get("option_blind") \
+                    and all((old.path, "--" + k.replace("_", "-")) in flags for k in moved_params):
                 continue
         kept.append(c)
     return kept
