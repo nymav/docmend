@@ -575,3 +575,20 @@ class AmbiguousBehaviourTests(unittest.TestCase):
         self.assertEqual((len(r.findings),r.ambiguous_links_skipped),(1,0))
     def test_invalid_value(self):
         with self.assertRaises(DocMendError):Config.from_text('skip_ambiguous_behaviour = "yes"\n')
+
+
+class FieldDefaultTests(unittest.TestCase):
+    def units(self, src):
+        return parse_code({'m.py': src})
+    def test_pydantic_and_dataclass_defaults(self):
+        u = self.units('from pydantic import Field\nclass S:\n    a: int = Field(default=5, ge=0)\n    b: int = Field(7)\n    c: list = Field(default_factory=list)\n    r: str = Field(...)\n    p: int = 4\n')
+        self.assertEqual([u[f'm.py::S.{k}'].facts['value'] for k in 'abcrp'], ['5', '7', None, None, '4'])
+    def test_constraint_change_is_still_a_contract_change(self):
+        a = self.units('class S:\n    a: int = Field(default=5, ge=0)\n')['m.py::S.a']
+        b = self.units('class S:\n    a: int = Field(default=5, ge=1)\n')['m.py::S.a']
+        self.assertEqual(a.facts['value'], b.facts['value']); self.assertNotEqual(a.contract, b.contract)
+    def test_plain_default_contract_is_unchanged(self):
+        self.assertEqual(self.units('class S:\n    a: int = 4\n')['m.py::S.a'].contract, '{"value": "4"}')
+    def test_parameter_wrappers(self):
+        u = self.units('def f(name: str = typer.Option("World", help="x"), q: int = Query(10), r: int = Query(...), plain=2): pass\n')
+        self.assertEqual(u['m.py::f'].facts['params'], {'name': "'World'", 'q': '10', 'r': None, 'plain': '2'})

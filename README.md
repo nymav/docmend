@@ -128,7 +128,7 @@ Every finding carries `codes`: exactly one outcome code, plus codes for what cha
 
 Three independent checks, from strongest guarantee to most realistic.
 
-**1. Stress suite: hard guarantees, enforced in CI** (`tests/stress/`, 97 labelled cases). Every literal type, signature shape changes, config/TOML/dataclass/argparse values, Python code blocks, reStructuredText, prose defaults, history/example/migration docs, ambiguity and untouched controls. CI fails if DocMend ever:
+**1. Stress suite: hard guarantees, enforced in CI** (`tests/stress/`, 120 labelled cases). Every literal type, signature shape changes, config/TOML/dataclass/argparse values, pydantic/typer/FastAPI field and parameter defaults, option tables, help text, environment variables, Python code blocks, reStructuredText, prose defaults, history/example/migration docs, ambiguity and untouched controls. CI fails if DocMend ever:
 
 | Guarantee | Result |
 |---|---|

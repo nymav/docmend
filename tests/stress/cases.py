@@ -214,3 +214,23 @@ case("env-other-value", "stale", "review", ENV.format(30), ENV.format(60),
      H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `45` |"), code_path="cfg.py")
 case("env-current", "ok", "quiet", ENV.format(30), ENV.format(60),
      H("| Variable | Default |\n|---|---|\n| `APP_TIMEOUT` | `60` |"), code_path="cfg.py")
+
+# L. Defaults declared through Field()/field()/typer.Option()/Query() wrappers.
+PYD = "from pydantic import BaseModel, Field\n\nclass Settings(BaseModel):\n    pool_size: int = {}\n"
+case("field-pydantic-kw", "stale", "fixed", PYD.format("Field(default=10, ge=1)"), PYD.format("Field(default=20, ge=1)"),
+     H("`Settings`: `pool_size` defaults to `10`.", "Settings"), H("`Settings`: `pool_size` defaults to `20`.", "Settings"))
+case("field-pydantic-positional-table", "stale", "fixed", PYD.format("Field(10)"), PYD.format("Field(20)"),
+     H("| Field | Default |\n|---|---|\n| `pool_size` | `10` |", "Settings"), H("| Field | Default |\n|---|---|\n| `pool_size` | `20` |", "Settings"))
+case("field-constraint-only", "ok", "review", PYD.format("Field(default=10, ge=1)"), PYD.format("Field(default=10, ge=5)"),
+     H("`Settings`: `pool_size` defaults to `10`.", "Settings"))
+case("field-dataclass", "stale", "fixed", "from dataclasses import dataclass, field\n\n@dataclass\nclass Job:\n    retries: int = field(default=3)\n",
+     "from dataclasses import dataclass, field\n\n@dataclass\nclass Job:\n    retries: int = field(default=5)\n",
+     H("`Job`: `retries` defaults to `3`.", "Job"), H("`Job`: `retries` defaults to `5`.", "Job"))
+TY = "import typer\n\ndef hello(name: str = typer.Option({}, help='Who')):\n    print(name)\n"
+case("param-typer-option", "stale", "fixed", TY.format("'World'"), TY.format("'Earth'"),
+     H("`hello`: `name` defaults to `\"World\"`.", "hello"), H("`hello`: `name` defaults to `\"Earth\"`.", "hello"))
+FA = "from fastapi import Query\n\ndef search(limit: int = Query({}, le=100)):\n    return limit\n"
+case("param-fastapi-query-table", "stale", "fixed", FA.format(10), FA.format(25),
+     H("| Parameter | Default |\n|---|---|\n| `limit` | `10` |", "search"), H("| Parameter | Default |\n|---|---|\n| `limit` | `25` |", "search"))
+case("param-fastapi-required", "ok", "review", FA.format(10), FA.format("..."),
+     H("`search`: `limit` is optional.", "search"))
