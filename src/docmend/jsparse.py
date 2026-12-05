@@ -71,6 +71,54 @@ def _params(node) -> dict[str, str | None]:
     return result
 
 
+_JS_LITERALS = ("number", "string", "true", "false", "null")
+
+
+def _js_literal(node) -> str | None:
+    """A literal default in Python spelling (true -> True), or None if not a literal."""
+    if node is None:
+        return None
+    if node.type == "unary_expression" and node.named_child_count == 1 and node.named_children[0].type == "number" and _text(node).startswith("-"):
+        return _squash(_text(node))
+    if node.type not in _JS_LITERALS:
+        return None
+    return {"true": "True", "false": "False", "null": "None"}.get(node.type, _text(node))
+
+
+def _defaults(node) -> tuple[dict[str, str], str]:
+    """Literal parameter defaults, including destructured options, and the
+    parameter text with every literal default blanked to `_`.
+
+    `(url, timeout = 30)` and `({ timeout = 30, retries } = {})` both give
+    {"timeout": "30"}; the blanked text tells a default-only change apart
+    from any other signature change.
+    """
+    found, spans = {}, []
+
+    def take(name_node, value):
+        literal = _js_literal(value)
+        if name_node is not None and name_node.type in ("identifier", "shorthand_property_identifier_pattern") and literal is not None:
+            found[_text(name_node)] = literal
+            spans.append((value.start_byte, value.end_byte))
+
+    def walk(n):
+        if n.type == "assignment_pattern":
+            take(n.child_by_field_name("left"), n.child_by_field_name("right"))
+        elif n.type == "object_assignment_pattern":
+            take(n.child_by_field_name("left"), n.child_by_field_name("right"))
+        elif n.type in ("required_parameter", "optional_parameter"):
+            take(n.child_by_field_name("pattern"), n.child_by_field_name("value"))
+        for c in n.named_children:
+            walk(c)
+    if node is None:
+        return {}, "()"
+    walk(node)
+    raw = node.text
+    for a, b in sorted(spans, reverse=True):
+        raw = raw[:a - node.start_byte] + b"_" + raw[b - node.start_byte:]
+    return found, _squash(raw.decode("utf-8", "replace"))
+
+
 def parse_js(path: str, text: str) -> list[CodeUnit]:
     if not available():
         raise DocMendError("JavaScript/TypeScript support needs the optional docmend[js] extra")
@@ -89,9 +137,11 @@ def parse_js(path: str, text: str) -> list[CodeUnit]:
         if params is None and node.child_by_field_name("parameter") is not None:
             single = node.child_by_field_name("parameter")
             plist = {_text(single): None}
+            defaults, blind = {}, "(" + _text(single) + ")"
             ptext = "(" + _text(single) + ")"
         else:
             plist, ptext = _params(params), _squash(_text(params)) if params is not None else "()"
+        defaults, blind = _defaults(params) if params is not None else ({}, ptext)
         short = name.rsplit(".", 1)[-1]
         signature = short + ptext
         ret = node.child_by_field_name("return_type")
@@ -101,7 +151,8 @@ def parse_js(path: str, text: str) -> list[CodeUnit]:
         start, end = span(outer)
         units.append(CodeUnit(f"{path}::{name}", path, name, "function", start, end, "".join(lines[start-1:end]),
                               contract, digest(_tokens(node.child_by_field_name("body"))),
-                              {"signature": signature, "params": plist, "decorators": [], "cli_names": [], "language": "javascript"}))
+                              {"signature": signature, "params": plist, "decorators": [], "cli_names": [], "language": "javascript",
+                               "defaults": defaults, "blind": short + blind}))
 
     def klass(node, outer, exported, prefix=""):
         name = prefix + _text(node.child_by_field_name("name"))

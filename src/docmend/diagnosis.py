@@ -200,9 +200,7 @@ def _phrased_values(section: Section, change: Change):
     if re.search(r"\b(?:history|changelog|archive|deprecated|migration)\b", section.heading, re.I):
         return []
     if old.kind == "function":
-        if old.facts.get("language"):
-            return []
-        b, a = old.facts.get("params", {}), new.facts.get("params", {})
+        b, a = _fn_defaults(old), _fn_defaults(new)
         if set(b) != set(a):
             return []
         subjects = {k: (b[k], a[k]) for k in b if b[k] is not None and a[k] is not None and not _same_value(b[k], a[k])}
@@ -415,9 +413,7 @@ def _tabular_values(section: Section, change: Change):
     if change.kind != "contract" or not old or not new or old.kind != new.kind:
         return []
     if old.kind == "function":
-        if old.facts.get("language"):
-            return []
-        b, a = old.facts.get("params", {}), new.facts.get("params", {})
+        b, a = _fn_defaults(old), _fn_defaults(new)
         if set(b) != set(a):
             return []
         subjects = {k: (b[k], a[k]) for k in b if b[k] is not None and a[k] is not None and not _same_value(b[k], a[k])}
@@ -453,6 +449,15 @@ def _tabular_values(section: Section, change: Change):
             word = {"True": "true", "False": "false", "None": "null" if written.strip().lower() == "null" else "~" if written.strip() == "~" else "null"}[current]
             found.append((start, end, previous, word.capitalize() if written[:1].isupper() else word))
     return found
+
+
+def _fn_defaults(unit) -> dict:
+    """Parameter defaults: Python params, or a JS/TS function's literal defaults
+    (destructured options included). JS functions whose other parameters
+    changed are told apart by the defaults-blanked signature."""
+    if unit.facts.get("language"):
+        return unit.facts.get("defaults", {})
+    return unit.facts.get("params", {})
 
 
 def _unquote(value: str) -> str | None:
@@ -840,18 +845,44 @@ def docstring_default_fix(section: Section, changes: list[Change]) -> tuple[str,
     for change in changes:
         old, new = change.before, change.after
         if change.kind != "contract" or not old or not new or old.kind != new.kind or old.kind != "function" \
-                or old.facts.get("language") or f"{old.path}::{old.name}#docstring" != section.id:
+                or f"{old.path}::{old.name}#docstring" != section.id:
             return None
         if old.facts.get("decorators") != new.facts.get("decorators") or old.semantic != new.semantic:
             return None
-        before_sig, after_sig = _blank_defaults(old.facts["signature"]), _blank_defaults(new.facts["signature"])
+        js = bool(old.facts.get("language"))
+        if js:
+            before_sig, after_sig = old.facts.get("blind"), new.facts.get("blind")
+        else:
+            before_sig, after_sig = _blank_defaults(old.facts["signature"]), _blank_defaults(new.facts["signature"])
         if before_sig is None or before_sig != after_sig:
             return None
-        b, a = old.facts.get("params", {}), new.facts.get("params", {})
+        b, a = _fn_defaults(old), _fn_defaults(new)
         moved = {k: (b[k], a[k]) for k in b if b.get(k) != a.get(k)}
         if not moved or any(v is None for pair in moved.values() for v in pair):
             return None
         for param, (previous, current) in moved.items():
+            if js:
+                # JSDoc: @param {number} [timeout=30]; the default sits in the brackets.
+                tags = list(re.finditer(r"@param\s+(?:\{[^}]*\}\s*)?\[\s*" + re.escape(param) + r"\s*=\s*(?P<value>[^\]\s]+)\s*\]", text))
+                if len(tags) != 1:
+                    return None
+                line_end = text.find("\n", tags[0].end())
+                entry = text[tags[0].start():line_end if line_end >= 0 else len(text)]
+                if re.search(_HISTORY, entry, re.I) or re.search(r"\b(?:was|previously|used to|formerly)\b", entry, re.I):
+                    return None
+                written, a0 = tags[0]["value"], tags[0].start("value")
+                b0 = a0 + len(written)
+                as_js = {"True": "true", "False": "false", "None": "null"}
+                if _same_value(written, current) or written == as_js.get(current):
+                    current_spans.append((a0, b0))
+                elif _same_value(written, previous) or written == as_js.get(previous):
+                    spans.append((a0, b0, as_js.get(current) or _in_doc_style(current, written)))
+                else:
+                    return None
+                bare = _unquote(previous) or as_js.get(previous, previous)
+                if [m for m in re.finditer(r"(?<![\w.])" + re.escape(bare) + r"(?![\w])", text) if not a0 <= m.start() < b0]:
+                    return None
+                continue
             entries = list(_param_entries(text, param))
             if len(entries) != 1:
                 return None

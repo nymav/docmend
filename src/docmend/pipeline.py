@@ -21,6 +21,23 @@ def docstring_sections(files: dict[str, str], units: dict) -> dict:
     import ast
     from .models import Section, digest
     sections = {}
+    for unit in units.values():
+        # JS/TS: the /** JSDoc */ block right above a function.
+        if unit.kind != "function" or not unit.facts.get("language") or unit.path not in files:
+            continue
+        lines = files[unit.path].splitlines(keepends=True)
+        end = unit.line - 2  # the line just above the function
+        while end >= 0 and not lines[end].strip():
+            end -= 1
+        if end < 0 or not lines[end].rstrip().endswith("*/"):
+            continue
+        start = end
+        while start >= 0 and "/**" not in lines[start] and (start == end or "*/" not in lines[start]):
+            start -= 1
+        if start < 0 or "/**" not in lines[start] or not lines[start].lstrip().startswith("/**"):
+            continue
+        sid = f"{unit.id}#docstring"
+        sections[sid] = Section(sid, unit.path, f"{unit.name} JSDoc", start, end + 1, "".join(lines[start:end + 1]), digest(files[unit.path]))
     for path, text in files.items():
         if not path.endswith(".py"):
             continue

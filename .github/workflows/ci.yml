@@ -19,6 +19,12 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m unittest discover -s tests -v
+      - name: JavaScript/TypeScript tests (docmend[js] extra)
+        env:
+          PYTHONPATH: src:tests
+        run: |
+          python -m pip install "tree-sitter==0.26.1" "tree-sitter-javascript==0.25.0" "tree-sitter-typescript==0.23.2"
+          python -m unittest test_jsparse test_stress -v
       - name: Package installation
         run: python -m pip install --no-deps .
       - name: Installed CLI

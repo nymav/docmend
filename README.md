@@ -128,7 +128,7 @@ Every finding carries `codes`: exactly one outcome code, plus codes for what cha
 
 Three independent checks, from strongest guarantee to most realistic.
 
-**1. Stress suite: hard guarantees, enforced in CI** (`tests/stress/`, 150 labelled cases). Every literal type, signature shape changes, config/TOML/dataclass/argparse values, pydantic/typer/FastAPI field and parameter defaults, option tables, pasted `--help` output (click, argparse, typer, Rich boxes, wrapped lines), environment variables, YAML/TOML/JSON/env config blocks, Google/NumPy/Sphinx docstring defaults, Python code blocks, reStructuredText, prose defaults, history/example/migration docs, ambiguity and untouched controls. CI fails if DocMend ever:
+**1. Stress suite: hard guarantees, enforced in CI** (`tests/stress/`, 161 labelled cases). Every literal type, signature shape changes, config/TOML/dataclass/argparse values, pydantic/typer/FastAPI field and parameter defaults, option tables, pasted `--help` output (click, argparse, typer, Rich boxes, wrapped lines), environment variables, YAML/TOML/JSON/env config blocks, Google/NumPy/Sphinx docstring defaults, JavaScript/TypeScript parameter and destructured-option defaults, JSDoc `[name=value]` tags, Python code blocks, reStructuredText, prose defaults, history/example/migration docs, ambiguity and untouched controls. CI fails if DocMend ever:
 
 | Guarantee | Result |
 |---|---|
@@ -164,7 +164,7 @@ The `facts` split covers option tables, captured `--help` text (click and argpar
 
 `skip_ambiguous_behaviour` (default) stops flagging body-only changes linked only through a short name several units share (`invoke`, `__init__`) when the section never names the class. On click, those flags were confirmed less often than chance (13.3% vs 17.4%); skipping them cut click's flags 36% (1,279 → 822) and raised its confirmation rate from 20.8% to 25.5%. The table above is measured with it on, on fresh clones (the window moved, so requests and typer differ slightly from the earlier run).
 
-`docstrings = true` also checks a changed function's own docstring. When only parameter defaults moved, it fixes `Defaults to 30.` (Google), `timeout : int, default 30` (NumPy) and `(default: 30)` (Sphinx) in place, if the old value is written exactly once. Before applying, DocMend checks that the edit changes nothing but the docstring's text. Anything else in a docstring stays a report.
+`docstrings = true` also checks a changed function's own docstring. When only parameter defaults moved, it fixes `Defaults to 30.` (Google), `timeout : int, default 30` (NumPy) and `(default: 30)` (Sphinx) in place, if the old value is written exactly once. Before applying, DocMend checks that the edit changes nothing but the docstring's text. Anything else in a docstring stays a report. In JavaScript/TypeScript the same applies to a function's JSDoc `@param {number} [timeout=30]` tag, and the edit may change nothing outside that `/** */` comment.
 
 What this shows honestly: flags carry signal on every repository, but most review flags on real projects are not followed by a doc edit, so review is a prompt to look, not a verdict. Skipping changelogs (now the default) removed 7% of flags with no loss of confirmed ones.
 

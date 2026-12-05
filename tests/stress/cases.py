@@ -305,3 +305,30 @@ dcase("doc-old-value-elsewhere", "stale", "review", dfn(30, GOOG.format(30) + "\
 dcase("doc-shape-change", "stale", "review", dfn(30, GOOG.format(30)), dfn(60, GOOG.format(30), extra=", retries=3"))
 dcase("doc-no-default-written", "ok", "review", dfn(30, "    Args:\n        timeout (int): Seconds to wait."), dfn(60, "    Args:\n        timeout (int): Seconds to wait."))
 dcase("doc-body-also-changed", "stale", "review", dfn(30, GOOG.format(30)), dfn(60, GOOG.format(30), body="    return url.strip()\n"))
+# P. JavaScript/TypeScript defaults: plain, destructured and arrow functions; JSDoc tags.
+def jcase(name, truth, expect, before, after, doc, gold=None, path="src/client.ts", docstrings=False):
+    case(name, truth, expect, before, after, doc, gold, code_path=path)
+    CASES[-1]["js"] = True
+    CASES[-1]["docstrings"] = docstrings
+JSF = "export function request(url: string, timeout: number = {}) {{\n  return url;\n}}\n"
+JTABLE = "| Option | Default |\n|---|---|\n| `timeout` | `{}` |"
+jcase("js-table", "stale", "fixed", JSF.format(30), JSF.format(60), H(JTABLE.format(30), "request"), H(JTABLE.format(60), "request"))
+jcase("js-prose", "stale", "fixed", JSF.format(30), JSF.format(60), H("`request`: `timeout` defaults to `30`."), H("`request`: `timeout` defaults to `60`."))
+JDES = "export function connect({{ host = 'localhost', retries = {} }} = {{}}) {{\n  return host;\n}}\n"
+jcase("js-destructured", "stale", "fixed", JDES.format(3), JDES.format(5), H("| Option | Default |\n|---|---|\n| `retries` | `3` |", "connect"),
+      H("| Option | Default |\n|---|---|\n| `retries` | `5` |", "connect"))
+JARROW = "export const postEvent = (body, keepAlive = {}) => body;\n"
+jcase("js-arrow-bool", "stale", "fixed", JARROW.format("false"), JARROW.format("true"), H("| Option | Default |\n|---|---|\n| `keepAlive` | `false` |", "postEvent"),
+      H("| Option | Default |\n|---|---|\n| `keepAlive` | `true` |", "postEvent"), path="src/send.js")
+jcase("js-current", "ok", "quiet", JSF.format(30), JSF.format(60), H(JTABLE.format(60), "request"))
+jcase("js-other-param", "ok", "review", JSF.format(30), JSF.format(60), H("| Option | Default |\n|---|---|\n| `retries` | `30` |", "request"))
+jcase("js-old-row", "ok", "review", JSF.format(30), JSF.format(60), H("| Option | Default |\n|---|---|\n| `timeout` (previous) | `30` |", "request"))
+def jsdoc(default, tag_default, extra=""):
+    return f"/**\n * Send a request.\n * @param {{string}} url - The address.\n * @param {{number}} [timeout={tag_default}] - Seconds to wait.{extra}\n */\n" + JSF.format(default)
+def jdcase(name, truth, expect, before, after, gold=None):
+    CASES.append(dict(name=name, truth=truth, expect=expect, before={"src/client.ts": before}, after={"src/client.ts": after},
+                      doc_path="src/client.ts", gold=gold, docstrings=True, js=True))
+jdcase("jsdoc-fixed", "stale", "fixed", jsdoc(30, 30), jsdoc(60, 30), jsdoc(60, 60))
+jdcase("jsdoc-current", "ok", "quiet", jsdoc(30, 60), jsdoc(60, 60))
+jdcase("jsdoc-old-note", "ok", "review", jsdoc(30, 30, " Previously 30."), jsdoc(60, 30, " Previously 30."))
+jdcase("jsdoc-shape-change", "stale", "review", jsdoc(30, 30), jsdoc(30, 30).replace("timeout: number = 30)", "timeout: number = 60, retries = 2)"))
