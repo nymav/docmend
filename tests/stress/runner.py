@@ -5,7 +5,8 @@ from docmend.repair import patched_files
 
 def outcome(case):
     try:
-        report, _ = analyze_files(case["before"], case["after"])
+        from docmend.config import Config
+        report, _ = analyze_files(case["before"], case["after"], cfg=Config(docstrings=True) if case.get("docstrings") else None)
     except Exception as exc:  # a crash is a result too
         return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
     statuses = {f.status for f in report.findings if f.path == case["doc_path"]}

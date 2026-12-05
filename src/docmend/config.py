@@ -43,8 +43,9 @@ class Config:
     # Ask the model twice; a "stale" verdict needs both answers to agree.
     require_agreement: bool = False
 
-    # Also check function/class docstrings when a signature changes. Docstring
-    # findings are review/stale reports only; DocMend never edits .py files.
+    # Also check function/class docstrings when a signature changes. The only
+    # code edit DocMend makes is a parameter default inside a docstring, when
+    # only defaults moved and the old value is written exactly once.
     docstrings: bool = False
 
     # Monorepo package folders. Docs inside a scope only link to code in the

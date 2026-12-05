@@ -782,3 +782,107 @@ def _diagnose(section: Section, changes: list[Change], *, ambiguous: bool = Fals
     if any(c.kind in ("added", "removed") for c in changes):
         reason += "; feature addition/removal is not auto-rewritten"
     return Finding(section.id, section.path, section.heading, "review", reason, ids), None
+
+
+def _blank_defaults(signature: str) -> str | None:
+    """The signature with every default value blanked, or None if unparsable."""
+    try:
+        node = ast.parse("def " + signature + ": pass").body[0]
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    args = node.args
+    args.defaults = [ast.Name("_") for _ in args.defaults]
+    args.kw_defaults = [ast.Name("_") if d is not None else None for d in args.kw_defaults]
+    return ast.unparse(node)
+
+
+# The default a parameter's docstring entry declares, in Google, NumPy and
+# Sphinx styles: "Defaults to 30.", "default 30", "default: 30", "(default: 30)",
+# "default is 30", "default=30". The value may be in backticks.
+_DOC_DEFAULT = re.compile(r"\b(?:defaults?\s+to|defaults?\s+is|default\s*[:=]|default)\s+`{0,2}(?P<value>[^\s`,;()]+?)`{0,2}(?=[\s.,;)]|$)", re.I)
+
+
+def _param_entries(text: str, param: str):
+    """(start, end) spans of the docstring entry that documents one parameter."""
+    lines = text.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    head = re.compile(r"^(\s*)(?::param\s+(?:[\w\[\], .|]+\s+)?" + re.escape(param) + r"\s*:|\**" + re.escape(param)
+                      + r"\**\s*(?:\([^)]*\))?\s*:(?!:))")
+    for i, line in enumerate(lines):
+        m = head.match(line)
+        if not m:
+            continue
+        indent = len(m[1])
+        j = i + 1
+        # The entry runs over its more-indented continuation lines.
+        while j < len(lines) and lines[j].strip() and len(lines[j]) - len(lines[j].lstrip()) > indent \
+                and not lines[j].lstrip().startswith(":param"):
+            j += 1
+        yield starts[i], starts[j]
+
+
+def docstring_default_fix(section: Section, changes: list[Change]) -> tuple[str, str] | None:
+    """Rewrite stale parameter defaults in a function's own docstring.
+
+    Only when every change is a default-only change to this function (the
+    signature with defaults blanked is unchanged), each changed parameter has
+    exactly one docstring entry declaring exactly one default, that value
+    equals the old default by meaning, and the old value appears nowhere else
+    in the docstring. Anything less stays a report. Returns (text, "current")
+    when every changed default is already written as its new value.
+    """
+    if not changes or not section.id.endswith("#docstring"):
+        return None
+    text = section.text
+    spans, current_spans = [], []
+    for change in changes:
+        old, new = change.before, change.after
+        if change.kind != "contract" or not old or not new or old.kind != new.kind or old.kind != "function" \
+                or old.facts.get("language") or f"{old.path}::{old.name}#docstring" != section.id:
+            return None
+        if old.facts.get("decorators") != new.facts.get("decorators") or old.semantic != new.semantic:
+            return None
+        before_sig, after_sig = _blank_defaults(old.facts["signature"]), _blank_defaults(new.facts["signature"])
+        if before_sig is None or before_sig != after_sig:
+            return None
+        b, a = old.facts.get("params", {}), new.facts.get("params", {})
+        moved = {k: (b[k], a[k]) for k in b if b.get(k) != a.get(k)}
+        if not moved or any(v is None for pair in moved.values() for v in pair):
+            return None
+        for param, (previous, current) in moved.items():
+            entries = list(_param_entries(text, param))
+            if len(entries) != 1:
+                return None
+            start, end = entries[0]
+            entry = text[start:end]
+            if re.search(_HISTORY, entry, re.I) or re.search(r"\b(?:was|previously|used to|formerly)\b", entry, re.I):
+                return None
+            found = list(_DOC_DEFAULT.finditer(entry))
+            if len(found) != 1:
+                return None
+            written = found[0]["value"].rstrip(".")
+            a0 = start + found[0].start("value")
+            b0 = a0 + len(written)
+            if _same_value(written, current) or (_unquote(current) or None) == written:
+                current_spans.append((a0, b0))
+                continue
+            if _same_value(written, previous):
+                spans.append((a0, b0, _in_doc_style(current, written)))
+            elif (_unquote(previous) or None) == written:
+                spans.append((a0, b0, _unquote(current) or current))
+            else:
+                return None
+            bare = _unquote(previous) or previous
+            others = [m for m in re.finditer(r"(?<![\w.])" + re.escape(bare) + r"(?![\w])", text) if not a0 <= m.start() < b0]
+            if others:
+                return None  # The old value is also written elsewhere: a person decides.
+    if current_spans and not spans:
+        return text, "current"  # Every changed default is already documented as the new value.
+    if not spans or current_spans or len({(a, b) for a, b, _ in spans}) != len(spans):
+        return None
+    after = text
+    for a0, b0, value in sorted(spans, reverse=True):
+        after = after[:a0] + value + after[b0:]
+    return after, "Docstring default differs from the new signature default"

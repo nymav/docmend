@@ -577,6 +577,30 @@ class AmbiguousBehaviourTests(unittest.TestCase):
         with self.assertRaises(DocMendError):Config.from_text('skip_ambiguous_behaviour = "yes"\n')
 
 
+class DocstringRepairTests(unittest.TestCase):
+    def edit(self, before, after):
+        from docmend.models import Edit
+        return Edit("m.py::f#docstring", "m.py", 1, 2, before, after, "h", "safe", "r")
+    def test_docstring_text_change_is_allowed(self):
+        from docmend.repair import validate_edit
+        validate_edit(self.edit('    """Defaults to 30."""\n', '    """Defaults to 60."""\n'))
+    def test_code_change_is_rejected(self):
+        from docmend.repair import validate_edit
+        for after in ('    """Defaults to 60."""; x = 1\n', '    x = 60\n', '    """a\n'):
+            with self.assertRaises(DocMendError):
+                validate_edit(self.edit('    """Defaults to 30."""\n', after))
+    def test_other_python_sections_are_rejected(self):
+        from docmend.models import Edit
+        from docmend.repair import validate_edit
+        with self.assertRaises(DocMendError):
+            validate_edit(Edit("m.py::f", "m.py", 1, 2, '"""a"""\n', '"""b"""\n', "h", "safe", "r"))
+    def test_model_drafts_cannot_edit_docstrings(self):
+        from docmend.models import Edit
+        from docmend.repair import validate_edit
+        with self.assertRaises(DocMendError):
+            validate_edit(Edit("m.py::f#docstring", "m.py", 1, 2, '"""a"""\n', '"""b"""\n', "h", "draft", "r", "model"))
+
+
 class TyperOptionTests(unittest.TestCase):
     def units(self, src):
         return parse_code({'m.py': src})
