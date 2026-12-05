@@ -282,3 +282,26 @@ case("help-other-flag", "ok", "quiet", TY.format(8000), TY.format(9000),
      tyhelp("  --portal INTEGER  [default: 8000]"), code_path="cli.py")
 case("help-flag-only", "stale", "fixed", TY.format(8000), TY.format(9000),
      H("```console\n  --port INTEGER  [default: 8000]\n```", "Usage"), H("```console\n  --port INTEGER  [default: 9000]\n```", "Usage"), code_path="cli.py")
+# O. Stale defaults in a function's own docstring (docstrings = true). Gold is the code file.
+def dcase(name, truth, expect, before, after, gold=None):
+    CASES.append(dict(name=name, truth=truth, expect=expect, before={"m.py": before}, after={"m.py": after},
+                      doc_path="m.py", gold=gold, docstrings=True))
+def dfn(default, doc, body="    return url\n", extra=""):
+    return f'def fetch(url, timeout={default}{extra}):\n    """Fetch a URL.\n\n{doc}\n    """\n{body}'
+GOOG = "    Args:\n        url: The address.\n        timeout (int): Seconds to wait. Defaults to {}."
+dcase("doc-google", "stale", "fixed", dfn(30, GOOG.format(30)), dfn(60, GOOG.format(30)), dfn(60, GOOG.format(60)))
+NUMPY = "    Parameters\n    ----------\n    url : str\n        The address.\n    timeout : int, default {}\n        Seconds to wait."
+dcase("doc-numpy", "stale", "fixed", dfn(30, NUMPY.format(30)), dfn(60, NUMPY.format(30)), dfn(60, NUMPY.format(60)))
+SPHINX = "    :param url: The address.\n    :param int timeout: Seconds to wait (default: {})."
+dcase("doc-sphinx", "stale", "fixed", dfn(30, SPHINX.format(30)), dfn(60, SPHINX.format(30)), dfn(60, SPHINX.format(60)))
+WRAP = "    Args:\n        timeout: Seconds to wait before the request\n            gives up. Defaults to ``{}``."
+dcase("doc-wrapped-backticks", "stale", "fixed", dfn(30, WRAP.format(30)), dfn(60, WRAP.format(30)), dfn(60, WRAP.format(60)))
+STR = "    Args:\n        mode: How to fetch. Defaults to '{}'."
+dcase("doc-string-default", "stale", "fixed", dfn(30, STR.format("fast"), extra=", mode='fast'"), dfn(30, STR.format("fast"), extra=", mode='safe'"),
+      dfn(30, STR.format("safe"), extra=", mode='safe'"))
+dcase("doc-current", "ok", "quiet", dfn(30, GOOG.format(60)), dfn(60, GOOG.format(60)))
+dcase("doc-previously", "ok", "review", dfn(30, "    Args:\n        timeout: Previously defaulted to 30; now 60."), dfn(60, "    Args:\n        timeout: Previously defaulted to 30; now 60."))
+dcase("doc-old-value-elsewhere", "stale", "review", dfn(30, GOOG.format(30) + "\n\n    Use 30 for slow links."), dfn(60, GOOG.format(30) + "\n\n    Use 30 for slow links."))
+dcase("doc-shape-change", "stale", "review", dfn(30, GOOG.format(30)), dfn(60, GOOG.format(30), extra=", retries=3"))
+dcase("doc-no-default-written", "ok", "review", dfn(30, "    Args:\n        timeout (int): Seconds to wait."), dfn(60, "    Args:\n        timeout (int): Seconds to wait."))
+dcase("doc-body-also-changed", "stale", "review", dfn(30, GOOG.format(30)), dfn(60, GOOG.format(30), body="    return url.strip()\n"))

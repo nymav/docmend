@@ -206,11 +206,27 @@ def analyze_files(before: dict[str, str], after: dict[str, str], *, base: str = 
         group = suspects[sid]
         ambiguous = any(names[c.unit.name.rsplit(".", 1)[-1]] > 1 for c in group)
         finding, edit = diagnose(new_docs[sid], group, ambiguous=ambiguous, provider=provider, min_confidence=cfg.min_stale_confidence, require_agreement=cfg.require_agreement)
-        if edit and sid.endswith("#docstring"):
-            # Repairs are Markdown-only; report the docstring, never edit code.
-            finding.reason += "; docstring repairs are not generated, update it by hand"
-            edit = None
-            finding.codes = ["detected-stale" if c == "fixed-declared-fact" else c for c in finding.codes]
+        if sid.endswith("#docstring"):
+            # A docstring is only ever edited by the narrow default fixer,
+            # which changes nothing but parameter default values in its text.
+            from .diagnosis import docstring_default_fix
+            from .models import Edit
+            fix = docstring_default_fix(new_docs[sid], group) if finding.status in ("stale", "review") else None
+            if fix and fix[1] == "current":
+                finding.status, finding.confidence = "accurate", 1.0
+                finding.reason = "Docstring already declares the new defaults"
+                finding.codes = ["verified-current"] + [c for c in finding.codes if c not in ("fixed-declared-fact", "detected-stale", "needs-review", "verified-current")]
+                edit = None
+            elif fix:
+                section = new_docs[sid]
+                finding.status, finding.confidence = "stale", 1.0
+                finding.reason = fix[1]
+                finding.codes = ["fixed-declared-fact"] + [c for c in finding.codes if c not in ("fixed-declared-fact", "detected-stale", "needs-review")]
+                edit = Edit(sid, section.path, section.start, section.end, section.text, fix[0], section.file_hash, "safe", fix[1])
+            elif edit:
+                finding.reason += "; docstring repairs are not generated, update it by hand"
+                edit = None
+                finding.codes = ["detected-stale" if c == "fixed-declared-fact" else c for c in finding.codes]
         if edit:
             try:
                 validate_edit(edit)

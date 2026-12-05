@@ -78,7 +78,7 @@ REASON_CODES = {
     "removed": "The unit was deleted",
     "multiple-changes": "More than one linked unit changed; judged together",
     "ambiguous-name": "The short name matches several units",
-    "docstring": "The section is a code docstring; DocMend never edits code",
+    "docstring": "The section is a code docstring; only stale parameter defaults in it are ever edited",
     # hints for reviewers
     "old-value-in-prose": "The old value still appears in the section outside any declared fact",
     "no-declared-fact": "The section never states the value as Signature/Default, so it cannot be fixed automatically",

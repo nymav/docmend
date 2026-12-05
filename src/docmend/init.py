@@ -69,7 +69,7 @@ def render_config(found: dict) -> str:
         "skip_history_docs = true",
         "# Skip body-only changes linked only through a short name several units share.",
         "skip_ambiguous_behaviour = true",
-        "# Also report stale docstrings when a signature changes (never edited).",
+        "# Also check docstrings when a signature changes; stale parameter defaults in them are fixed.",
         "docstrings = false",
         "",
         "# Offline by default. To let a model review flagged sections, set an exact",

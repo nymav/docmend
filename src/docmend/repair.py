@@ -12,12 +12,39 @@ from .recovery import JOURNAL, write_journal, clear_journal, sync_directory, aud
 from .models import DocMendError, Edit, digest
 
 
+def _validate_docstring_edit(edit: Edit) -> None:
+    """A code edit may only change the text of one docstring, nothing else."""
+    import ast
+    import textwrap
+
+    def lone_string(text: str):
+        try:
+            tree = ast.parse(textwrap.dedent(text))
+        except (SyntaxError, ValueError, RecursionError):
+            return None
+        if len(tree.body) == 1 and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant) \
+                and isinstance(tree.body[0].value.value, str):
+            return tree.body[0].value.value
+        return None
+    before, after = lone_string(edit.before), lone_string(edit.after)
+    if before is None or after is None or before == after:
+        raise DocMendError("Docstring repair must change only the docstring text")
+    if edit.start < 0 or edit.end <= edit.start or edit.before.count("\n") != edit.after.count("\n"):
+        raise DocMendError("Docstring repair must keep the docstring's lines")
+
+
 def validate_edit(edit: Edit) -> None:
     if not isinstance(edit.path, str) or type(edit.start) is not int or type(edit.end) is not int or not all(isinstance(x,str) for x in (edit.before,edit.after,edit.file_hash)):
         raise DocMendError("Malformed repair field types")
     p = PurePosixPath(edit.path)
-    if p.is_absolute() or ".." in p.parts or "\\" in edit.path or not edit.path.endswith(DOC_SUFFIXES) or any(x == ".git" for x in p.parts):
+    docstring = edit.section_id.endswith("#docstring") and edit.path.endswith(".py")
+    if p.is_absolute() or ".." in p.parts or "\\" in edit.path or not (edit.path.endswith(DOC_SUFFIXES) or docstring) or any(x == ".git" for x in p.parts):
         raise DocMendError("Repair target must be a repository-relative Markdown or reStructuredText file")
+    if docstring:
+        _validate_docstring_edit(edit)
+        if edit.mode != "safe" or edit.evidence != "static":
+            raise DocMendError("Docstring repairs must be static safe edits")
+        return
     if edit.mode not in ("safe", "draft") or edit.evidence not in ("static", "model"):
         raise DocMendError("Unknown repair mode/evidence")
     if edit.mode == "safe" and edit.evidence != "static":
