@@ -261,6 +261,69 @@ def _cells(line: str):
     return cells
 
 
+_CONFIG_LANGS = {"yaml", "yml", "toml", "ini", "cfg", "json", "jsonc", "env", "dotenv", "sh", "bash", "shell", "zsh"}
+_DATA_WORDS = {"true": "True", "false": "False", "null": "None", "~": "None", "none": "None"}
+
+
+def _config_line(line: str, lang: str, path: list):
+    """(key, start, end, written) for each key/value on one config-block line.
+
+    Yields the dotted path (from YAML indentation or TOML/INI [tables]) and
+    the bare key, so `timeout` and `tool.app.timeout` can both match. Lines
+    with a comment that marks history or an example are skipped.
+    """
+    body = line.rstrip("\r\n")
+    comment = re.search(r"\s#.*$", body) if lang not in ("json", "jsonc") else re.search(r"\s//.*$", body)
+    if comment and re.search(_HISTORY, comment[0], re.I):
+        return
+    end_of_value = comment.start() if comment else len(body)
+    if lang in ("yaml", "yml"):
+        m = re.match(r"^(\s*)(?:-\s+)?([\w.-]+):(?:\s+(.*?))?\s*$", body[:end_of_value])
+        if not m:
+            return
+        indent = len(m[1])
+        while path and path[-1][0] >= indent:
+            path.pop()
+        if not m[3]:
+            path.append((indent, m[2]))
+            return
+        if m[3][:1] in "|>&*{[":
+            return
+        keys = [p[1] for p in path] + [m[2]]
+        a, b = m.start(3), m.end(3)
+    elif lang in ("toml", "ini", "cfg"):
+        table = re.match(r"^\s*\[+\s*([\w.\- ]+?)\s*\]+\s*$", body[:end_of_value])
+        if table:
+            path[:] = [(0, p.strip()) for p in table[1].split(".")]
+            return
+        m = re.match(r"^\s*([\w.-]+)\s*[=:]\s*(.*?)\s*$", body[:end_of_value])
+        if not m or not m[2] or m[2][:1] in "[{":
+            return
+        keys = [p[1] for p in path] + m[1].split(".")
+        a, b = m.start(2), m.end(2)
+    elif lang in ("json", "jsonc"):
+        m = re.match(r'^\s*"([\w.-]+)"\s*:\s*(.*?)\s*,?\s*$', body[:end_of_value])
+        if not m or not m[2] or m[2][:1] in "[{":
+            return
+        keys = [m[1]]
+        a, b = m.start(2), m.start(2) + len(m[2].rstrip(",").rstrip())
+    else:
+        m = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=(\S.*?)\s*$", body[:end_of_value])
+        if not m:
+            return
+        keys = [m[1]]
+        a, b = m.start(2), m.end(2)
+    written = body[a:b]
+    yield ".".join(keys), a, b, written
+    if len(keys) > 1:
+        yield keys[-1], a, b, written
+
+
+def _data_value(written: str, code: str) -> str | None:
+    """A YAML/JSON/TOML word (true, null) read as the Python literal it means."""
+    return _DATA_WORDS.get(written.strip().lower()) if written.strip() in ("true", "false", "null", "~", "True", "False", "None") and code in ("True", "False", "None") else None
+
+
 def _table_and_help_rows(section: Section):
     """(subject, value_start, value_end, written, context_line) from option tables and help text.
 
@@ -276,13 +339,15 @@ def _table_and_help_rows(section: Section):
     starts = [0]
     for line in lines:
         starts.append(starts[-1] + len(line))
-    fence, i = None, 0
+    fence, i, prose, lang, declared, path = None, 0, "", "", False, []
     while i < len(lines):
         line = lines[i]
-        f = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        f = re.match(r"^ {0,3}(`{3,}|~{3,})\s*([\w+-]*)", line)
         if f:
             if fence is None:
-                fence = f[1]
+                fence, lang, path = f[1], f[2].lower(), []
+                declared = lang in _CONFIG_LANGS and not re.search(_HISTORY, prose, re.I) \
+                    and bool(re.search(r"\bdefaults?\b[^:]*:\s*$|\bdefault (?:configuration|config|settings|values?)\b.*:\s*$", prose, re.I))
             elif f[1][0] == fence[0] and len(f[1]) >= len(fence) and not line[f.end():].strip():
                 fence = None
             i += 1
@@ -292,8 +357,13 @@ def _table_and_help_rows(section: Section):
             d = _HELP_DEFAULT.search(line)
             if m and d and not re.search(_HISTORY, line, re.I):
                 yield m[1], starts[i] + d.start("value"), starts[i] + d.end("value"), d["value"], line
+            elif declared:
+                for key, a, b, written in _config_line(line, lang, path):
+                    yield key, starts[i] + a, starts[i] + b, written, prose
             i += 1
             continue
+        if line.strip():
+            prose = line.strip()
         head = _cells(line)
         sep = _cells(lines[i + 1]) if i + 1 < len(lines) else None
         if head and sep and all(re.fullmatch(r":?-{3,}:?", c[2]) for c in sep):
@@ -357,10 +427,16 @@ def _tabular_values(section: Section, change: Change):
             if not (named.search(section.heading) or named.search(context)):
                 continue
         previous, current = subjects[subject]
+        if any(start < b and a < end for a, b, _, _ in found):
+            continue  # The dotted path and the bare key name the same value.
         if _same_value(written, previous):
             found.append((start, end, previous, _in_doc_style(current, written)))
         elif (_unquote(previous) or None) == written:
             found.append((start, end, previous, _unquote(current) or current))
+        elif _data_value(written, previous) == previous and current in ("True", "False", "None"):
+            # Keep the data format's own spelling: true/false/null.
+            word = {"True": "true", "False": "false", "None": "null" if written.strip().lower() == "null" else "~" if written.strip() == "~" else "null"}[current]
+            found.append((start, end, previous, word.capitalize() if written[:1].isupper() else word))
     return found
 
 
