@@ -15,6 +15,32 @@ def _literal(node: ast.AST | None) -> str | None:
     return ast.unparse(node) if node is not None else None
 
 
+# Wrappers whose call holds the real default: pydantic/dataclasses/attrs
+# fields and FastAPI/typer parameter helpers.
+_DEFAULT_WRAPPERS = {"Field", "field", "ib", "attrib", "Query", "Path", "Body", "Header", "Cookie", "Form", "File", "Option", "Argument"}
+
+
+def _default(node: ast.AST | None) -> str | None:
+    """The literal default a value declares.
+
+    `Field(default=5, ge=0)`, `Field(5)`, `field(default=3)` and
+    `typer.Option(8000, help=...)` declare 5, 5, 3 and 8000. A wrapper with
+    only default_factory, or `...` (required), declares no literal default.
+    Anything else is its own source text, as before.
+    """
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+        if name in _DEFAULT_WRAPPERS:
+            value = next((k.value for k in node.keywords if k.arg == "default"), None)
+            if value is None and node.args:
+                value = node.args[0]
+            if value is None or (isinstance(value, ast.Constant) and value.value is Ellipsis):
+                return None
+            return ast.unparse(value)
+    return _literal(node)
+
+
 def _body(nodes: list[ast.stmt], params: set[str] | frozenset = frozenset()) -> str:
     import copy
     nodes = copy.deepcopy(list(nodes))
@@ -48,8 +74,8 @@ def parse_python(path: str, text: str) -> list[CodeUnit]:
             positional = args.posonlyargs + args.args
             defaults: dict[str, str | None] = {a.arg: None for a in positional}
             for a, value in zip(positional[len(positional) - len(args.defaults):], args.defaults):
-                defaults[a.arg] = _literal(value)
-            defaults.update({a.arg: _literal(v) for a, v in zip(args.kwonlyargs, args.kw_defaults)})
+                defaults[a.arg] = _default(value)
+            defaults.update({a.arg: _default(v) for a, v in zip(args.kwonlyargs, args.kw_defaults)})
             signature = node.name + "(" + ast.unparse(args) + ")"
             decorators = [ast.unparse(d) for d in node.decorator_list]
             cli_names = []
@@ -62,7 +88,7 @@ def parse_python(path: str, text: str) -> list[CodeUnit]:
             units.append(CodeUnit(f"{path}::{name}", path, name, "function", start, node.end_lineno or node.lineno, "".join(lines[start-1:node.end_lineno]), contract, digest(_body(node.body, {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a})), {"signature": signature, "params": defaults, "decorators": decorators, "cli_names": cli_names}))
         elif isinstance(node, ast.ClassDef):
             name = prefix + node.name
-            fields = {n.target.id: {"annotation": _literal(n.annotation), "value": _literal(n.value)} for n in node.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
+            fields = {n.target.id: {"annotation": _literal(n.annotation), "value": _default(n.value)} for n in node.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
             # Field default values are their own config units (below), so a
             # changed default is one precise change, not a whole-class change.
             shape = {k: v["annotation"] for k, v in fields.items()}
@@ -71,8 +97,13 @@ def parse_python(path: str, text: str) -> list[CodeUnit]:
             units.append(CodeUnit(f"{path}::{name}", path, name, "class", start, node.end_lineno or node.lineno, "".join(lines[start-1:node.end_lineno]), contract, digest(contract), {"fields": fields}))
             for child in node.body:
                 if isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name) and child.value is not None:
-                    value = _literal(child.value)
-                    units.append(CodeUnit(f"{path}::{name}.{child.target.id}", path, f"{name}.{child.target.id}", "config", child.lineno, child.end_lineno or child.lineno, "".join(lines[child.lineno-1:child.end_lineno]), json.dumps({"value": value}), digest(json.dumps({"value": value})), {"value": value, "owner": name}))
+                    value = _default(child.value)
+                    declared = _literal(child.value)
+                    # The contract keeps the whole declaration, so a changed
+                    # constraint (ge=0 -> ge=1) is still a reported change;
+                    # repairs use only the extracted default.
+                    contract = json.dumps({"value": value} if declared == value else {"value": value, "declared": declared}, sort_keys=True)
+                    units.append(CodeUnit(f"{path}::{name}.{child.target.id}", path, f"{name}.{child.target.id}", "config", child.lineno, child.end_lineno or child.lineno, "".join(lines[child.lineno-1:child.end_lineno]), contract, digest(contract), {"value": value, "owner": name}))
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     visit(child, name + ".")
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
