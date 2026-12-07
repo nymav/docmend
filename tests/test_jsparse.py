@@ -84,3 +84,26 @@ class JsDocRepairValidationTests(unittest.TestCase):
         for after in ("/**\n * @param {number} [t=60]\n */ x = 1\n", "/**\n */\n/** a */\n", "const t = 60;\n\n\n"):
             with self.assertRaises(DocMendError):
                 validate_edit(self.edit("/**\n * @param {number} [t=30]\n */\n", after))
+
+
+@unittest.skipUnless(jsparse.available(), "docmend[js] extra not installed")
+class AccessorTests(unittest.TestCase):
+    SRC = "export class O {{\n  get t(): number {{ return 1; }}\n  set t(v: number) {{ {} }}\n}}\n"
+    def test_pair_is_one_property(self):
+        from docmend.codeparse import parse_code
+        u = parse_code({"a.ts": self.SRC.format("")})
+        self.assertEqual(u["a.ts::O.t"].kind, "function")
+        self.assertTrue(u["a.ts::O.t"].facts["accessor"])
+    def test_real_repeat_stays_ambiguous(self):
+        from docmend.codeparse import parse_code
+        u = parse_code({"a.js": "class O {\n  run() { return 1; }\n  run() { return 2; }\n}\n"}, review_duplicates=True)
+        self.assertEqual(u["a.js::O.run"].kind, "ambiguous")
+    def test_setter_change_is_not_called_ambiguous(self):
+        from docmend.pipeline import analyze_files
+        doc = "# O\n\n`O.t` sets the timeout.\n"
+        before = {"a.ts": self.SRC.format("this.x = v;"), "docs/o.md": doc}
+        after = {"a.ts": self.SRC.format("this.x = v * 2;"), "docs/o.md": doc}
+        report, _ = analyze_files(before, after)
+        codes = [c for f in report.findings for c in f.codes]
+        self.assertIn("behaviour-changed", codes)
+        self.assertNotIn("ambiguous-definition", codes)

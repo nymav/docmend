@@ -119,6 +119,16 @@ def _defaults(node) -> tuple[dict[str, str], str]:
     return found, _squash(raw.decode("utf-8", "replace"))
 
 
+def _accessor_kind(method) -> str | None:
+    """"get" or "set" for an accessor method_definition, else None."""
+    for c in method.children:
+        if c.type in ("get", "set"):
+            return c.type
+        if c.type == "property_identifier" or c.is_named and c.type not in ("accessibility_modifier", "override_modifier"):
+            break
+    return None
+
+
 def parse_js(path: str, text: str) -> list[CodeUnit]:
     if not available():
         raise DocMendError("JavaScript/TypeScript support needs the optional docmend[js] extra")
@@ -154,6 +164,24 @@ def parse_js(path: str, text: str) -> list[CodeUnit]:
                               {"signature": signature, "params": plist, "decorators": [], "cli_names": [], "language": "javascript",
                                "defaults": defaults, "blind": short + blind}))
 
+    def accessor(name, pair, exported):
+        """One property unit for a `get x()` / `set x(v)` pair: one name, not two definitions."""
+        pair = sorted(pair, key=lambda m: m.start_byte)
+        short = name.rsplit(".", 1)[-1]
+        parts = []
+        for m in pair:
+            params = m.child_by_field_name("parameters")
+            ret = m.child_by_field_name("return_type")
+            parts.append(f"{_accessor_kind(m)} {short}" + (_squash(_text(params)) if params is not None else "()")
+                         + (_squash(_text(ret)) if ret is not None else ""))
+        signature = " / ".join(parts)
+        contract = json.dumps({"signature": signature, "accessor": True, "exported": exported}, sort_keys=True)
+        start, end = span(pair[0])[0], span(pair[-1])[1]
+        units.append(CodeUnit(f"{path}::{name}", path, name, "function", start, end, "".join(lines[start-1:end]),
+                              contract, digest(" ".join(_tokens(m.child_by_field_name("body")) for m in pair)),
+                              {"signature": signature, "params": {}, "decorators": [], "cli_names": [], "language": "javascript",
+                               "defaults": {}, "blind": signature, "accessor": True}))
+
     def klass(node, outer, exported, prefix=""):
         name = prefix + _text(node.child_by_field_name("name"))
         heritage = [_squash(_text(c)) for c in node.named_children if c.type == "class_heritage"]
@@ -170,8 +198,16 @@ def parse_js(path: str, text: str) -> list[CodeUnit]:
         start, end = span(outer)
         units.append(CodeUnit(f"{path}::{name}", path, name, "class", start, end, "".join(lines[start-1:end]),
                               contract, digest(contract), {"fields": fields, "language": "javascript"}))
+        by_name: dict[str, list] = {}
         for m in members:
-            function(name + "." + _text(m.child_by_field_name("name")), m, m, exported)
+            by_name.setdefault(_text(m.child_by_field_name("name")), []).append(m)
+        for member, group in by_name.items():
+            kinds = sorted(_accessor_kind(m) or "" for m in group)
+            if len(group) == 2 and kinds == ["get", "set"]:
+                accessor(name + "." + member, group, exported)
+            else:
+                for m in group:  # A real repeat stays a repeat (reported as ambiguous).
+                    function(name + "." + member, m, m, exported)
 
     def declaration(node, outer, exported):
         if node.type in ("function_declaration", "generator_function_declaration"):

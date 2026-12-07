@@ -332,3 +332,9 @@ jdcase("jsdoc-fixed", "stale", "fixed", jsdoc(30, 30), jsdoc(60, 30), jsdoc(60, 
 jdcase("jsdoc-current", "ok", "quiet", jsdoc(30, 60), jsdoc(60, 60))
 jdcase("jsdoc-old-note", "ok", "review", jsdoc(30, 30, " Previously 30."), jsdoc(60, 30, " Previously 30."))
 jdcase("jsdoc-shape-change", "stale", "review", jsdoc(30, 30), jsdoc(30, 30).replace("timeout: number = 30)", "timeout: number = 60, retries = 2)"))
+# Q. TypeScript get/set accessor pairs are one property, not a repeated definition.
+ACC = "export class Options {{\n  private _t = 30;\n  get timeout(): number {{ return this._t; }}\n  set timeout(value: number) {{ {} }}\n}}\n"
+jcase("accessor-setter-body", "stale", "review", ACC.format("this._t = value;"), ACC.format("this._t = Math.max(value, 1);"),
+      H("`Options.timeout` accepts any number of seconds.", "Options"))
+jcase("accessor-unrelated-doc", "ok", "quiet", ACC.format("this._t = value;"), ACC.format("this._t = Math.max(value, 1);"),
+      H("Set `retries` to retry failed requests.", "Retries"))
